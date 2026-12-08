@@ -1,0 +1,130 @@
+name: Windows build (AI Studio fork)
+
+# Downloadable Windows build of the AI Studio fork (Elbazooka/filmcraft) for the
+# ai-studio/* feature branches. Unlike upstream packaging (packaging/windows/package.ps1,
+# which builds --features filmcraft/neural-voices and never enables Whisper), this build
+# enables the `whisper` feature so Arabic transcription/captions work out of the box;
+# Whisper models themselves are downloaded by the app on first use.
+#
+# The artifact is a bare, unsigned filmcraft.exe (+ NOTICE), not an installer:
+# Windows SmartScreen will warn on first run ("More info" -> "Run anyway").
+
+on:
+  push:
+    branches: ["ai-studio/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  windows:
+    name: FilmCraft Windows x86_64 (whisper)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Same craft-fonts checkout (and pinned ref) as upstream nightly/release builds:
+      # embeds the full font set, including Noto Sans Arabic, which the bundled fonts lack.
+      - name: Check out craft-fonts
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@main
+        with:
+          ref: b076417b5880bd4154bd22f00695b1d28c6bea83
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            windows-cargo-
+
+      - name: Build filmcraft (release, whisper)
+        shell: pwsh
+        env:
+          # Static CRT, mirroring upstream packaging: no VC++ redistributable needed.
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+          # Fail rather than warn if the icon/VERSIONINFO can't be embedded.
+          FILMCRAFT_REQUIRE_WINRES: "1"
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+        run: cargo build --release --locked -p filmcraft --features whisper --target x86_64-pc-windows-msvc
+
+      - name: Stage artifact
+        id: stage
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'filmcraft-windows'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item 'target/x86_64-pc-windows-msvc/release/filmcraft.exe' $stage
+          Copy-Item 'NOTICE' $stage
+          # Artifact names cannot contain '/' (branch names here do), so sanitize.
+          $branch = $env:GITHUB_REF_NAME -replace '[^A-Za-z0-9._-]', '-'
+          $sha = $env:GITHUB_SHA.Substring(0, 7)
+          "artifact-name=filmcraft-windows-$branch-$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "stage-dir=$stage" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Get-ChildItem $stage | Format-Table Name, Length
+
+      - name: Upload filmcraft.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.stage.outputs.artifact-name }}
+          path: ${{ steps.stage.outputs.stage-dir }}
+          if-no-files-found: error
+          retention-days: 30
+
+  linux-check:
+    name: Linux check + tests (touched crates)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev \
+            libxcb1-dev libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev \
+            libfreetype-dev libvulkan1
+
+      - name: Cache cargo registry and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            linux-cargo-
+
+      - name: Check touched crates
+        run: cargo check --locked -p filmcraft-audio-dsp -p filmcraft-edit -p filmcraft-engine
+
+      - name: Test audio-dsp and edit crates
+        run: cargo test --locked -p filmcraft-audio-dsp -p filmcraft-edit
