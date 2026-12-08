@@ -363,3 +363,107 @@ fn a_long_repeated_prefix_does_not_make_search_quadratic() {
     // (a quadratic search would need ~10^8 comparisons here; the result is the check, not a clock)
     assert!(search(&words, &query).is_empty());
 }
+
+/// A linked V1/A1 pair plus an A2 music clip that is not sync-locked, and a sync-locked caption
+/// track with one caption after the pause. The pause to remove is 4 s..6 s.
+fn linked_seq() -> Sequence {
+    let mut q = seq();
+    let mut v = clip(100, 0.0, 10.0, 0.0);
+    v.link = Some(7);
+    let mut a = clip(101, 0.0, 10.0, 0.0);
+    a.link = Some(7);
+    q.video_tracks[0].items.push(v);
+    q.audio_tracks[0].items.push(a);
+    q.audio_tracks[1].items.push(clip(102, 0.0, 10.0, 0.0));
+    q.audio_tracks[1].sync_lock = false;
+    let mut ct = filmcraft_project::CaptionTrack::new(TrackId(900), "Subtitle".into(), filmcraft_project::CaptionFormat::Subtitle);
+    ct.captions.push(Caption { id: ClipId(200), start: s(7.0), duration: s(1.0), text: "after".into(), speaker: None, cue_id: None, settings: String::new() });
+    q.caption_tracks.push(ct);
+    q
+}
+
+fn ctx(next: &mut u64) -> EditCtx<'_> {
+    EditCtx { next_id: next, media_duration: &media_dur, media_start: &|_| Tick::ZERO, min_duration: R.frame_duration() }
+}
+
+#[test]
+fn extract_ranges_cuts_named_and_sync_locked_tracks_but_not_unlocked_others() {
+    let mut q = linked_seq();
+    let mut next = 1000;
+    let tracks = vec![q.video_tracks[0].id, q.audio_tracks[0].id];
+    let removed = extract_ranges(&mut q, &tracks, vec![TimeRange::from_bounds(s(4.0), s(6.0))], &mut ctx(&mut next));
+    assert_eq!(removed, s(2.0));
+    // The linked pair is two pieces each, still in sync, closing the gap.
+    for items in [&q.video_tracks[0].items, &q.audio_tracks[0].items] {
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].range(), TimeRange::from_bounds(s(0.0), s(4.0)));
+        assert_eq!(items[1].range(), TimeRange::from_bounds(s(4.0), s(8.0)));
+        assert_eq!(items[1].source_in, s(6.0), "the right piece keeps its media time");
+    }
+    assert_eq!(q.video_tracks[0].items[1].link, q.audio_tracks[0].items[1].link, "right pieces stay linked");
+    // The non-sync-locked music track is untouched (it falls out of sync; the caller warns).
+    assert_eq!(q.audio_tracks[1].items.len(), 1);
+    assert_eq!(q.audio_tracks[1].items[0].range(), TimeRange::from_bounds(s(0.0), s(10.0)));
+    // The sync-locked caption follows the ripple.
+    assert_eq!(q.caption_tracks[0].captions[0].start, s(5.0));
+    q.check().unwrap();
+}
+
+#[test]
+fn extract_ranges_moves_sync_locked_tracks_that_were_not_named() {
+    let mut q = linked_seq();
+    q.audio_tracks[1].sync_lock = true;
+    let mut next = 1000;
+    let tracks = vec![q.video_tracks[0].id, q.audio_tracks[0].id];
+    extract_ranges(&mut q, &tracks, vec![TimeRange::from_bounds(s(4.0), s(6.0))], &mut ctx(&mut next));
+    assert_eq!(q.audio_tracks[1].items.len(), 2, "sync-locked A2 is extracted too");
+    assert_eq!(q.audio_tracks[1].items[1].start, s(4.0));
+    q.check().unwrap();
+}
+
+#[test]
+fn lift_ranges_leaves_gaps_and_shifts_nothing() {
+    let mut q = linked_seq();
+    let mut next = 1000;
+    let tracks = vec![q.video_tracks[0].id, q.audio_tracks[0].id];
+    let lifted = lift_ranges(&mut q, &tracks, vec![TimeRange::from_bounds(s(4.0), s(6.0))], &mut ctx(&mut next));
+    assert_eq!(lifted, s(2.0));
+    for items in [&q.video_tracks[0].items, &q.audio_tracks[0].items] {
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[1].range(), TimeRange::from_bounds(s(6.0), s(10.0)), "later material stays put");
+    }
+    assert_eq!(q.caption_tracks[0].captions[0].start, s(7.0), "captions are not lifted");
+    q.check().unwrap();
+}
+
+#[test]
+fn extract_ranges_merges_and_removes_right_to_left() {
+    let mut q = linked_seq();
+    let mut next = 1000;
+    let tracks = vec![q.video_tracks[0].id, q.audio_tracks[0].id];
+    // Overlapping and out-of-order ranges merge into 2..3 and 5..7.
+    let removed = extract_ranges(
+        &mut q,
+        &tracks,
+        vec![TimeRange::from_bounds(s(5.0), s(6.0)), TimeRange::from_bounds(s(2.0), s(3.0)), TimeRange::from_bounds(s(5.5), s(7.0))],
+        &mut ctx(&mut next),
+    );
+    assert_eq!(removed, s(3.0));
+    let spans: Vec<TimeRange> = q.audio_tracks[0].items.iter().map(|i| i.range()).collect();
+    assert_eq!(
+        spans,
+        vec![TimeRange::from_bounds(s(0.0), s(2.0)), TimeRange::from_bounds(s(2.0), s(4.0)), TimeRange::from_bounds(s(4.0), s(7.0))]
+    );
+    q.check().unwrap();
+}
+
+#[test]
+fn locked_tracks_are_never_modified_by_range_removal() {
+    let mut q = linked_seq();
+    q.audio_tracks[0].locked = true;
+    let mut next = 1000;
+    let tracks = vec![q.video_tracks[0].id, q.audio_tracks[0].id];
+    extract_ranges(&mut q, &tracks, vec![TimeRange::from_bounds(s(4.0), s(6.0))], &mut ctx(&mut next));
+    assert_eq!(q.audio_tracks[0].items.len(), 1, "locked A1 untouched (the engine refuses this case before applying)");
+    assert_eq!(q.audio_tracks[0].items[0].range(), TimeRange::from_bounds(s(0.0), s(10.0)));
+}

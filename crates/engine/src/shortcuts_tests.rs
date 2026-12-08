@@ -513,6 +513,7 @@ fn commands_that_open_dialogs_can_be_bound() {
         "clip.updateMetadata",
         "clip.automateToSequence",
         "clip.sceneEditDetection",
+        "clip.removeSilence",
         "sequence.normalizeMixTrack",
         "sequence.simplify",
         "sequence.transcribe",

@@ -23,6 +23,7 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "clip.updateMetadata" => (tl!("Update Metadata"), "updateMetadata", tl!("OK")),
         "clip.automateToSequence" => (tl!("Automate To Sequence"), "automate", tl!("OK")),
         "clip.sceneEditDetection" => (tl!("Scene Edit Detection"), "sceneDetect", tl!("Analyze")),
+        "clip.removeSilence" => (tl!("Remove Silence"), "removeSilence", tl!("Remove Silence")),
         "sequence.normalizeMixTrack" => (tl!("Normalize Mix Track"), "normalizeMix", tl!("OK")),
         "sequence.simplify" => (tl!("Simplify Sequence"), "simplify", tl!("Simplify")),
         "sequence.transcribe" => (tl!("Transcribe Sequence"), "transcribe", tl!("Transcribe")),
@@ -46,6 +47,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "clip.updateMetadata" => "clip.updateMetadata",
         "clip.automateToSequence" => "clip.automateToSequence",
         "clip.sceneEditDetection" => "clip.sceneEditDetection",
+        "clip.removeSilence" => "clip.removeSilence",
         "sequence.normalizeMixTrack" => "sequence.normalizeMixTrack",
         "sequence.simplify" => "sequence.simplify",
         "sequence.transcribe" => "sequence.transcribe",
@@ -163,6 +165,10 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             json!({"sequence":s.state.active_sequence.and_then(|q| s.project.item(q)).map(|i| i.name.clone()).unwrap_or_default()}),
         ),
         "clip.sceneEditDetection" => (json!({"applyCuts":true,"createSubclips":false,"generateMarkers":false,"sensitivity":50.0}), Value::Null),
+        "clip.removeSilence" => (
+            json!({"thresholdMode":"fixed","thresholdDb":-45.0,"minSilenceSeconds":0.7,"keepSeconds":0.15,"removeLeading":true,"removeTrailing":true,"ripple":true,"preview":true}),
+            Value::Null,
+        ),
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
         "sequence.simplify" => (
             json!({"name":s.state.active_sequence.and_then(|q| s.project.item(q)).map(|i| tlf!("{name} (Simplified)", name=i.name)).unwrap_or_default(),"removeDisabled":true,"removeEmptyTracks":true,"closeGaps":false,"moveClipsDown":false,"removeVideoEffects":false,"removeAudioEffects":false,"removeText":false,"keep":"both"}),
@@ -365,6 +371,25 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
             check("generateMarkers", tl!("Create a clip marker at each detected cut point")),
             Param::new("sensitivity", tl!("Sensitivity"), ParamKind::range(0.0, 100.0, 50.0, SliderScale::Linear)),
         ],
+        "clip.removeSilence" => vec![
+            choice("thresholdMode", tl!("Threshold"), &[("fixed", tl!("Fixed")), ("adaptive", tl!("Adaptive"))], true),
+            Param::number("thresholdDb", tl!("Silence below"), -45.0, 1.0, 0)
+                .bounds(Some(-90.0), Some(-5.0))
+                .unit(UnitKind::Decibels)
+                .visible_when("thresholdMode", "fixed"),
+            Param::number("minSilenceSeconds", tl!("Minimum silence"), 0.7, 0.1, 2).bounds(Some(0.05), Some(60.0)).unit(UnitKind::Seconds),
+            Param::number("keepSeconds", tl!("Keep around speech"), 0.15, 0.05, 2).bounds(Some(0.0), Some(10.0)).unit(UnitKind::Seconds),
+            check("removeLeading", tl!("Remove silence at the start")),
+            check("removeTrailing", tl!("Remove silence at the end")),
+            check("ripple", tl!("Close the gaps (ripple)")),
+            check("preview", tl!("Preview only (don't cut yet)")),
+            Param::custom("silenceNote", "", |ui, _, _| {
+                Text::new(tl!("Measures the clips' source audio. Quiet music or ambience counts as silence; preview first on music."))
+                    .shade(Shade::Muted)
+                    .show(ui)
+            })
+            .full_width(),
+        ],
         "sequence.normalizeMixTrack" => {
             vec![Param::number("db", tl!("Normalize Mix Track to"), 0.0, 1.0, 1).bounds(Some(-96.0), Some(24.0)).unit(UnitKind::Decibels)]
         }
@@ -437,6 +462,43 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
     {
         m.remove("temperature");
         m.remove("tint");
+    }
+    if command == "clip.removeSilence" {
+        // Preview runs the analysis and reports the proposed cuts without changing anything;
+        // unchecking Preview and clicking again applies them (background job, one undo step).
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        if let Some(m) = p.as_object_mut() {
+            m.remove("preview");
+            if preview {
+                m.insert("dryRun".into(), json!(true));
+                m.insert("wait".into(), json!(true));
+            }
+        }
+        let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
+        if preview {
+            let n = result["removed"].as_u64().unwrap_or(0);
+            if n == 0 {
+                return Ok(Some(tl!("No silence found with these settings.").into()));
+            }
+            let secs = |v: &Value| v.as_i64().unwrap_or(0) as f64 / filmcraft_time::TICKS_PER_SECOND as f64;
+            let ranges: Vec<String> = result["ranges"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(12)
+                .map(|r| format!("{:.2}–{:.2}s", secs(&r["start"]), secs(&r["end"])))
+                .collect();
+            let more = if n > 12 { format!(" (+{} more)", n - 12) } else { String::new() };
+            return Ok(Some(format!(
+                "{} silent range(s), {:.2} s total: {}{}. Uncheck Preview and click Remove Silence to apply.",
+                n,
+                result["removedSeconds"].as_f64().unwrap_or(0.0),
+                ranges.join(", "),
+                more
+            )));
+        }
+        app.ui.status = tl!("Remove Silence: analysing in the background (see Progress)").into();
+        return Ok(None);
     }
     let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
     if command == "edit.find" {

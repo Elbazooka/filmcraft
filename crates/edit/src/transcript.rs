@@ -308,19 +308,44 @@ pub fn merge_ranges(mut r: Vec<TimeRange>) -> Vec<TimeRange> {
     out
 }
 
-/// Ripple-delete every range on every unlocked track (and sync-locked caption tracks), right to
-/// left so earlier ranges keep their positions. Returns the total time removed.
-pub fn ripple_delete_ranges(seq: &mut Sequence, ranges: Vec<TimeRange>, ctx: &mut EditCtx) -> Tick {
-    let tracks: Vec<TrackId> = seq.all_tracks().filter(|t| !t.locked).map(|t| t.id).collect();
+/// Extract every range (remove it and close the gap) on the named `tracks` plus every unlocked
+/// sync-locked track and sync-locked caption track, right to left so earlier ranges keep their
+/// positions. Tracks that are neither named nor sync-locked are not cut — a music or B-roll
+/// track does not lose material merely because it is unlocked (it falls out of sync instead,
+/// which the caller is responsible for warning about). Locked tracks are never modified.
+/// Returns the total time removed.
+pub fn extract_ranges(seq: &mut Sequence, tracks: &[TrackId], ranges: Vec<TimeRange>, ctx: &mut EditCtx) -> Tick {
     let mut total = Tick::ZERO;
     for r in merge_ranges(ranges).into_iter().rev() {
         if r.duration <= Tick::ZERO {
             continue;
         }
-        crate::extract(seq, &tracks, r, ctx);
+        crate::extract(seq, tracks, r, ctx);
         total += r.duration;
     }
     total
+}
+
+/// Lift every range on the named `tracks` only, leaving gaps; later material does not move and
+/// sync-locked tracks are not lifted. Locked tracks are never modified. Returns the total time
+/// lifted.
+pub fn lift_ranges(seq: &mut Sequence, tracks: &[TrackId], ranges: Vec<TimeRange>, ctx: &mut EditCtx) -> Tick {
+    let mut total = Tick::ZERO;
+    for r in merge_ranges(ranges).into_iter().rev() {
+        if r.duration <= Tick::ZERO {
+            continue;
+        }
+        crate::lift(seq, tracks, r, ctx);
+        total += r.duration;
+    }
+    total
+}
+
+/// Ripple-delete every range on every unlocked track (and sync-locked caption tracks), right to
+/// left so earlier ranges keep their positions. Returns the total time removed.
+pub fn ripple_delete_ranges(seq: &mut Sequence, ranges: Vec<TimeRange>, ctx: &mut EditCtx) -> Tick {
+    let tracks: Vec<TrackId> = seq.all_tracks().filter(|t| !t.locked).map(|t| t.id).collect();
+    extract_ranges(seq, &tracks, ranges, ctx)
 }
 
 /// Rules for Create Captions from a transcript (Premiere's dialog defaults).
