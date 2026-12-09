@@ -121,7 +121,15 @@ pub(super) fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) 
                         .map(|i| RunWord {
                             key: i,
                             text: words[i].text.clone(),
-                            state: if highlights.get(i).copied().unwrap_or(false) { WordState::Match } else { WordState::Normal },
+                            // Search match wins; otherwise an uncertain word (low recogniser
+                            // confidence) is underlined for review — flagged, never auto-fixed.
+                            state: if highlights.get(i).copied().unwrap_or(false) {
+                                WordState::Match
+                            } else if words[i].is_uncertain() {
+                                WordState::Underlined
+                            } else {
+                                WordState::Normal
+                            },
                         })
                         .collect();
                     let out = WordRun::new(tl!("Transcript words"), &run, Bind::bound(&mut range))

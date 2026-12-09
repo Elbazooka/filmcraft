@@ -1,6 +1,6 @@
 use super::labels::parse_hex;
 use super::prefs::AppearancePrefs;
-use super::{CACHE_MGMT, LANGUAGES, SPEAKERS, Value, json};
+use super::{CACHE_MGMT, SPEAKERS, TRANSCRIPTION_LANGUAGES, Value, json};
 
 // ------------------------------------------------------------------ schema
 
@@ -506,7 +506,7 @@ pub(super) static CATEGORIES: &[Category] = &[
                     sub("mediaAnalysis.autoTranscribeScope", "Transcription preferences", Kind::Choice(TRANSCRIBE_SCOPE), "mediaAnalysis.autoTranscribe", true),
                     f("mediaAnalysis.speakerLabeling", "Speaker Labeling", Kind::Choice(SPEAKERS), true),
                     b("mediaAnalysis.languageAutoDetect", "Enable language auto-detection", true),
-                    f("mediaAnalysis.defaultLanguage", "Default language", Kind::Choice(LANGUAGES), true),
+                    f("mediaAnalysis.defaultLanguage", "Default language", Kind::Choice(TRANSCRIPTION_LANGUAGES), true),
                     f("mediaAnalysis.whisperModel", "Speech model", Kind::Choice(MODELS), true),
                 ],
             ),

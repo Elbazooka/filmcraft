@@ -407,8 +407,9 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
             choice("keep", tl!("Keep"), &[("both", tl!("Video and Audio")), ("video", tl!("Video Only")), ("audio", tl!("Audio Only"))], true),
         ],
         "sequence.transcribe" => {
-            let languages = ["auto", "en", "es", "fr", "de", "it", "pt", "ja", "ko", "zh", "nl", "ru"];
-            let languages: Vec<_> = languages.iter().map(|s| (*s, *s)).collect();
+            // Shared with Settings so the two lists cannot drift (Arabic included).
+            let mut languages: Vec<(&str, &str)> = vec![("auto", tl!("Auto-detect"))];
+            languages.extend(filmcraft_engine::settings::TRANSCRIPTION_LANGUAGES.iter().copied());
             let mut tracks = vec![("mix".to_owned(), tl!("Mix").to_owned())];
             tracks.extend(info["tracks"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|t| (t.to_owned(), tlf!("Audio on track {t}", t))));
             let tracks: Vec<_> = tracks.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();

@@ -179,3 +179,43 @@ fn generate_without_a_transcriber() {
     let r = s.execute("transcript.generate", json!({})).unwrap();
     assert!(r["items"].as_array().unwrap().len() >= 2, "{r}");
 }
+
+#[test]
+fn arabic_captions_carry_arabic_track_language() {
+    let (mut s, item, _) = session();
+    let sin = s.active_sequence().unwrap().audio_tracks[0].items[0].source_in;
+    let sec = |x: f64| sin + Tick::from_seconds_f64(x);
+    let mut t = Transcript { language: "ar".into(), ..Default::default() };
+    for (text, a, b) in [("أهلا", 0.2, 0.6), ("بيكم؟", 0.7, 1.2), ("النهارده", 1.3, 1.9)] {
+        t.words.push(Word::new(text, sec(a), sec(b)));
+    }
+    t.words[1].confidence = 0.42;
+    t.normalize();
+    s.execute("transcript.set", json!({"item": item.0, "transcript": serde_json::to_value(&t).unwrap()})).unwrap();
+    let r = s.execute("transcript.createCaptions", json!({})).unwrap();
+    assert_eq!(r["language"], "ar", "{r}");
+    assert_eq!(r["uncertainWords"], 1, "low-confidence word reported, not corrected: {r}");
+    assert_eq!(r["uncertain"][0]["text"], "بيكم؟");
+    let tr = &s.active_sequence().unwrap().caption_tracks[0];
+    assert_eq!(tr.language, "ar", "Arabic captions must not export as English");
+    assert!(tr.captions.iter().any(|c| c.text.contains("أهلا")), "{:?}", tr.captions);
+}
+
+#[test]
+fn set_word_text_corrects_and_marks_certain() {
+    let (mut s, item, _) = session();
+    s.execute("transcript.generate", json!({"items": [item.0]})).unwrap();
+    // sequence-index addressing
+    let r = s.execute("transcript.setWordText", json!({"from": 2, "text": "words."})).unwrap();
+    assert_eq!(r["was"], "world.");
+    assert_eq!(words(&mut s)[2], "words.");
+    assert_eq!(s.project.transcripts[&item].words[2].confidence, 1.0);
+    s.execute("edit.undo", json!({})).unwrap();
+    assert_eq!(words(&mut s)[2], "world.", "one undo step");
+    // stored-transcript addressing + validation
+    s.execute("transcript.setWordText", json!({"item": item.0, "index": 0, "text": "Hallo"})).unwrap();
+    assert_eq!(words(&mut s)[0], "Hallo");
+    assert!(s.execute("transcript.setWordText", json!({"from": 99, "text": "x"})).is_err());
+    assert!(s.execute("transcript.setWordText", json!({"from": 0, "text": "  "})).is_err());
+    assert!(s.execute("transcript.setWordText", json!({"text": "x"})).is_err());
+}

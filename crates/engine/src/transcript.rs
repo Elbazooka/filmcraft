@@ -14,7 +14,7 @@
 //! file, model and options in any project ([`crate::transcript_cache`]); the result lists those
 //! items in `cached`.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -559,7 +559,46 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn word_json(i: usize, w: &SeqWord) -> Value {
-    json!({"i": i, "text": w.text, "start": w.start.0, "end": w.end.0, "speaker": w.speaker, "clip": w.clip.0, "item": w.item.0, "confidence": w.confidence})
+    json!({"i": i, "text": w.text, "start": w.start.0, "end": w.end.0, "speaker": w.speaker, "clip": w.clip.0, "item": w.item.0, "confidence": w.confidence, "uncertain": w.is_uncertain()})
+}
+
+/// Correct one transcript word's text (the human half of the §6 review: the system flags
+/// uncertain words, a person fixes them — nothing is guess-corrected). Addressed by
+/// `{item, index}` in the stored transcript, or `{from}` as a sequence-transcript word index.
+/// A corrected word is certain by definition (confidence 1.0). One undo step.
+fn set_word_text(s: &mut Session, p: &Value) -> Result<Value> {
+    let text = str_p(p, "text").map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| bad("transcript.setWordText", "`text` is required"))?.to_string();
+    let (item, index) = match (u64_p(p, "item"), u64_p(p, "index"), u64_p(p, "from")) {
+        (Some(item), Some(index), _) => {
+            let item = media_item(s, ItemId(item)).ok_or_else(|| bad("transcript.setWordText", "no such media item"))?;
+            (item, index as usize)
+        }
+        (_, _, Some(from)) => {
+            let words = sequence_words(s);
+            let w = words.get(from as usize).ok_or_else(|| bad("transcript.setWordText", format!("word index out of range (the transcript has {} words)", words.len())))?;
+            (w.item, w.index)
+        }
+        _ => return Err(bad("transcript.setWordText", "`item` + `index`, or `from` (sequence word index), is required")),
+    };
+    let old = s
+        .project
+        .transcripts
+        .get(&item)
+        .and_then(|t| t.words.get(index))
+        .map(|w| w.text.clone())
+        .ok_or_else(|| bad("transcript.setWordText", "no such transcript word"))?;
+    let corrected = text.clone();
+    s.edit("Correct Transcript Word", move |pr, _| {
+        if let Some(t) = pr.transcripts.get_mut(&item) {
+            let t = Arc::make_mut(t);
+            if let Some(w) = t.words.get_mut(index) {
+                w.text = corrected;
+                w.confidence = 1.0;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(json!({"item": item.0, "index": index, "text": text, "was": old, "confidence": 1.0}))
 }
 
 fn inspect(s: &mut Session, p: &Value) -> Result<Value> {
@@ -709,6 +748,26 @@ fn remove_fillers(s: &mut Session, p: &Value) -> Result<Value> {
     remove_ranges(s, "Remove Filler Words", ranges)
 }
 
+/// Language of the sequence transcript: majority language (by word count) of the transcripts the
+/// words came from, else the Settings default. Caption tracks created from Arabic words must say
+/// `ar`, not export as English.
+pub(crate) fn sequence_language(s: &Session, words: &[SeqWord]) -> String {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for w in words {
+        if let Some(t) = s.project.transcripts.get(&w.item) {
+            let lang = t.language.trim();
+            if !lang.is_empty() {
+                *counts.entry(lang).or_default() += 1;
+            }
+        }
+    }
+    if let Some((lang, _)) = counts.iter().max_by_key(|(_, n)| **n) {
+        return (*lang).to_string();
+    }
+    let d = s.prefs.media_analysis.default_language.trim();
+    if d.is_empty() { "en".into() } else { d.to_string() }
+}
+
 fn create_captions(s: &mut Session, p: &Value) -> Result<Value> {
     let words = sequence_words(s);
     let d = CaptionRules::default();
@@ -723,16 +782,26 @@ fn create_captions(s: &mut Session, p: &Value) -> Result<Value> {
     let blocks = tx::caption_blocks(&words, &rules, s.sequence_rate());
     let format = str_p(p, "format").and_then(CaptionFormat::from_name).unwrap_or_default();
     let name = str_p(p, "name").unwrap_or("Transcript").to_string();
+    let language = sequence_language(s, &words);
+    // Uncertain words are reported, never silently corrected (spec §6 triple review).
+    let uncertain: Vec<Value> = words
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.is_uncertain())
+        .map(|(i, w)| json!({"i": i, "text": w.text, "confidence": w.confidence}))
+        .collect();
     let n = blocks.len();
+    let track_language = language.clone();
     let tid = s.edit_sequence("Create Captions", |q, ctx, st| {
         let tid = TrackId(ctx.alloc());
         let mut t = CaptionTrack::new(tid, name, format);
+        t.language = track_language;
         t.captions = tx::blocks_to_captions(&blocks, ctx);
         q.caption_tracks.insert(0, t);
         st.caption_selection.clear();
         Ok(tid)
     })?;
-    Ok(json!({"track": tid.0, "captions": n}))
+    Ok(json!({"track": tid.0, "captions": n, "language": language, "uncertainWords": uncertain.len(), "uncertain": uncertain}))
 }
 
 fn models(_: &mut Session, _: &Value) -> Result<Value> {
@@ -814,6 +883,15 @@ pub fn commands() -> Vec<CommandSpec> {
             true,
         ),
         spec("transcript.removeFillers", "Remove Filler Words", &["Sequence", "Transcript"], r#"{"fillers":[str]?}"#, has_transcript, remove_fillers, true),
+        spec(
+            "transcript.setWordText",
+            "Correct Transcript Word",
+            &[],
+            r#"{"item":id?,"index":n?,"from":word?,"text":str}"#,
+            has_transcripts,
+            set_word_text,
+            true,
+        ),
         spec(
             "transcript.createCaptions",
             "Create Captions from Transcript…",

@@ -45,7 +45,15 @@ pub struct SeqWord {
     pub confidence: f32,
 }
 
+/// Below this recogniser confidence a word is uncertain: flagged for human review, never
+/// auto-corrected and never auto-deleted as a filler (spec §6). Starting value, to be
+/// calibrated against hand-checked narration; confidence is an uncalibrated proxy.
+pub const UNCERTAIN_CONFIDENCE: f32 = 0.60;
+
 impl SeqWord {
+    pub fn is_uncertain(&self) -> bool {
+        self.confidence < UNCERTAIN_CONFIDENCE
+    }
     pub fn normalized(&self) -> String {
         filmcraft_project::transcript::normalize_word(&self.text)
     }
@@ -412,7 +420,7 @@ pub fn caption_blocks(words: &[SeqWord], rules: &CaptionRules, rate: FrameRate) 
             let fits_line = cur + 1 + len <= max_chars;
             let fits = fits_line || lines.len() < max_lines;
             let used: usize = lines.iter().sum::<usize>() + lines.len() - 1;
-            let sentence_end = prev.text.ends_with(['.', '?', '!']) && used * 2 >= cap_chars;
+            let sentence_end = prev.text.ends_with(['.', '?', '!', '؟', '…']) && used * 2 >= cap_chars;
             let brk =
                 !fits || w.speaker != prev.speaker || w.start - prev.end >= rules.break_pause || w.end - words[a].start > rules.max_duration || sentence_end;
             if brk {

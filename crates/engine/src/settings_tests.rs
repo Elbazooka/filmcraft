@@ -1416,3 +1416,11 @@ fn a_failed_agent_settings_save_changes_nothing() {
     assert!(s.set_agent_settings(mine).is_err());
     assert_eq!(s.prefs.integrations, before);
 }
+
+#[test]
+fn transcription_languages_include_arabic() {
+    assert!(crate::settings::TRANSCRIPTION_LANGUAGES.iter().any(|(code, _)| *code == "ar"));
+    let mut s = Session::default();
+    set(&mut s, "mediaAnalysis.defaultLanguage", json!("ar"));
+    assert_eq!(s.prefs.media_analysis.default_language, "ar");
+}

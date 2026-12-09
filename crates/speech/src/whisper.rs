@@ -162,11 +162,14 @@ impl Whisper {
         }
     }
 
-    /// Greedy decode of one window. Returns sampled tokens (no prompt, no end-of-text), the mean
-    /// log-probability and the no-speech probability.
-    fn decode_window(&self, m: &mut Model, xa: &Tensor, prompt: &[u32]) -> Result<(Vec<u32>, f32, f32), SpeechError> {
+    /// Greedy decode of one window. Returns sampled tokens (no prompt, no end-of-text), each
+    /// token's unconstrained log-probability (aligned with the tokens; read before `constrain`
+    /// mutates the logits, so it is the model's own probability), the mean log-probability and
+    /// the no-speech probability.
+    fn decode_window(&self, m: &mut Model, xa: &Tensor, prompt: &[u32]) -> Result<(Vec<u32>, Vec<f32>, f32, f32), SpeechError> {
         m.decoder.reset();
         let mut seq: Vec<u32> = Vec::new();
+        let mut seq_lp: Vec<f32> = Vec::new();
         let (logits, _) = m.decoder.forward(prompt, xa, true, None).map_err(merr)?;
         // no-speech probability from the start-of-transcript position
         let first = logits.get(0).and_then(|l| l.get(0)).and_then(|l| l.to_vec1::<f32>()).map_err(merr)?;
@@ -182,6 +185,7 @@ impl Whisper {
                 break;
             }
             seq.push(next);
+            seq_lp.push(lp[next as usize]);
             if repeating(&seq, self.tok.timestamp_begin) {
                 break;
             }
@@ -189,8 +193,27 @@ impl Whisper {
             cur = Model::last_logits(&logits).map_err(merr)?;
         }
         let avg = sum_lp / (seq.len() + 1) as f32;
-        Ok((seq, avg, no_speech))
+        Ok((seq, seq_lp, avg, no_speech))
     }
+}
+
+/// Word confidence from its tokens' log-probabilities: `exp(mean logprob)` (geometric-mean token
+/// probability), clamped to 0..1. An uncalibrated proxy — good for flagging words to review,
+/// not a probability the word is right. No tokens (hand-made word) means certain.
+fn word_confidence(logprobs: &[f32]) -> f32 {
+    if logprobs.is_empty() {
+        return 1.0;
+    }
+    let mean = logprobs.iter().sum::<f32>() / logprobs.len() as f32;
+    mean.exp().clamp(0.0, 1.0)
+}
+
+/// A token that is only punctuation (joins its word; excluded from confidence so a doubtful
+/// comma cannot flag a certain word).
+fn is_punct_token(tok: &Tokenizer, id: u32) -> bool {
+    let text = String::from_utf8_lossy(tok.token_bytes(id));
+    let trimmed = text.trim();
+    !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_punctuation() || "“”‘’«»¿¡…。，！？：、،؟؛".contains(c))
 }
 
 fn alignment_heads(cfg: &Config, generation: &serde_json::Value) -> Result<Vec<(usize, usize)>, SpeechError> {
@@ -306,7 +329,7 @@ impl Transcriber for Whisper {
                 prompt.push(self.tok.language_token(lang).unwrap_or(self.tok.sot + 1));
                 prompt.push(self.tok.transcribe);
             }
-            let (toks, avg_lp, no_speech) = self.decode_window(&mut m, &xa, &prompt)?;
+            let (toks, toks_lp, avg_lp, no_speech) = self.decode_window(&mut m, &xa, &prompt)?;
             if trace {
                 eprintln!("decode {} tokens {:.3}s", toks.len(), clock.elapsed().as_secs_f64());
             }
@@ -326,7 +349,10 @@ impl Transcriber for Whisper {
                     Some(i) if !single_ending => i,
                     _ => toks.len(),
                 };
-                let text: Vec<u32> = toks[..upto].iter().copied().filter(|&t| t < self.tok.eot).collect();
+                let pairs: Vec<(u32, f32)> =
+                    toks[..upto].iter().copied().zip(toks_lp[..upto].iter().copied()).filter(|(t, _)| *t < self.tok.eot).collect();
+                let text: Vec<u32> = pairs.iter().map(|(t, _)| *t).collect();
+                let text_lp: Vec<f32> = pairs.iter().map(|(_, lp)| *lp).collect();
                 let mut aprompt = prompt.clone();
                 aprompt.push(self.tok.no_timestamps);
                 let times = align::align(&mut m, &xa, &aprompt, &text, self.tok.eot, &self.alignment_heads, seg_frames).map_err(merr)?;
@@ -336,7 +362,17 @@ impl Transcriber for Whisper {
                     let (s, e) = (times[r.start].0, times[r.end - 1].1);
                     let a = (offset + s * SAMPLES_PER_FRAME).min(limit);
                     let b = (offset + e * SAMPLES_PER_FRAME).min(limit).max(a);
-                    words.push(Word::new(wtext, sample_tick(a as i64), sample_tick(b as i64)));
+                    let mut w = Word::new(wtext, sample_tick(a as i64), sample_tick(b as i64));
+                    // Real recogniser confidence (geometric-mean token probability, punctuation
+                    // tokens excluded), not a hardcoded 1.0: uncertain words get flagged for
+                    // review downstream instead of looking certain (spec §6).
+                    let lps: Vec<f32> = r
+                        .clone()
+                        .filter(|&i| !is_punct_token(&self.tok, text[i]))
+                        .map(|i| text_lp[i])
+                        .collect();
+                    w.confidence = word_confidence(if lps.is_empty() { &text_lp[r] } else { &lps });
+                    words.push(w);
                 }
             }
             if trace {
@@ -382,6 +418,16 @@ mod tests {
         let error = alignment_heads(&config(usize::MAX, usize::MAX), &serde_json::Value::Null).unwrap_err();
         assert!(error.to_string().contains("alignment-head"));
         assert_eq!(alignment_heads(&config(4, 6), &serde_json::Value::Null).unwrap().len(), 12);
+    }
+
+    #[test]
+    fn word_confidence_is_geometric_mean_probability() {
+        assert_eq!(word_confidence(&[]), 1.0);
+        assert!((word_confidence(&[0.9f32.ln()]) - 0.9).abs() < 1e-6);
+        let c = word_confidence(&[0.9f32.ln(), 0.5f32.ln()]);
+        assert!((c - (0.45f32).sqrt()).abs() < 1e-6, "{c}");
+        assert!(word_confidence(&[-30.0]) < 0.001);
+        assert_eq!(word_confidence(&[0.5]), 1.0, "clamped: logprob above 0 cannot exceed certain");
     }
 
     #[test]

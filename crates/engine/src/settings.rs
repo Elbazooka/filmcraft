@@ -48,8 +48,11 @@ pub use schema::{
 /// Essential Sound presets. v2: every Settings category.
 pub const PREFS_VERSION: u32 = 2;
 const SPEAKERS: &[(&str, &str)] = &[("on", "Label speakers"), ("off", "Don't label speakers")];
-const LANGUAGES: &[(&str, &str)] = &[
+/// Languages offered for transcription (Settings default + Transcribe dialog share this list so
+/// they cannot drift). Codes are ISO 639-1; Whisper validates against the model's own table.
+pub const TRANSCRIPTION_LANGUAGES: &[(&str, &str)] = &[
     ("en", "English"),
+    ("ar", "Arabic"),
     ("es", "Spanish"),
     ("fr", "French"),
     ("de", "German"),
