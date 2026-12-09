@@ -237,11 +237,42 @@ pub fn draw(l: &Layout, m: &Xform, out: &mut Mask, origin: (i32, i32)) {
 /// [`draw`] limited to the glyphs and underlines set in style `run` (see
 /// [`Glyph::run`](crate::Glyph::run)); None draws everything.
 pub fn draw_run(l: &Layout, m: &Xform, out: &mut Mask, origin: (i32, i32), run: Option<u16>) {
+    draw_filtered(l, m, out, origin, &|g| run.is_none_or(|x| x == g.run), &|r| run.is_none_or(|x| x == r));
+}
+
+/// [`draw`] limited to the glyphs whose cluster (source byte offset) lies in `range`.
+///
+/// The layout is shaped once as a whole, so restyling a byte range this way — kinetic
+/// caption word highlighting, for example — never re-shapes or reflows the line: Arabic
+/// joining inside and around the range is exactly as the full-line shaping produced it.
+/// Underlines have no byte range of their own; `underlines` draws all of them or none.
+pub fn draw_clusters(l: &Layout, m: &Xform, out: &mut Mask, origin: (i32, i32), range: std::ops::Range<usize>, underlines: bool) {
+    draw_filtered(l, m, out, origin, &|g| range.contains(&g.cluster), &|_| underlines);
+}
+
+/// [`draw_clusters`] with the range's glyphs scaled by `scale` about `center` (layout
+/// coordinates) — a word "pop" that grows the shaped glyphs in place instead of
+/// re-laying the line out at a bigger size.
+pub fn draw_clusters_scaled(
+    l: &Layout,
+    m: &Xform,
+    out: &mut Mask,
+    origin: (i32, i32),
+    range: std::ops::Range<usize>,
+    scale: f32,
+    center: (f32, f32),
+) {
+    let s = if scale.is_finite() { scale.clamp(0.1, 4.0) } else { 1.0 };
+    let about: Xform = [s, 0.0, 0.0, s, center.0 * (1.0 - s), center.1 * (1.0 - s)];
+    draw_clusters(l, &compose(m, &about), out, origin, range, false);
+}
+
+fn draw_filtered(l: &Layout, m: &Xform, out: &mut Mask, origin: (i32, i32), keep_glyph: &dyn Fn(&Glyph) -> bool, keep_underline: &dyn Fn(u16) -> bool) {
     let (ox, oy) = origin;
-    let keep = |r: u16| run.is_none_or(|x| x == r);
+    let keep = keep_underline;
     if is_axis_uniform(m) {
         let s = m[0];
-        for g in l.glyphs.iter().filter(|g| keep(g.run)) {
+        for g in l.glyphs.iter().filter(|g| keep_glyph(g)) {
             let (x, y) = apply(m, g.x, g.y);
             let px = g.size * s;
             if px < 0.5 {
@@ -270,7 +301,16 @@ pub fn draw_run(l: &Layout, m: &Xform, out: &mut Mask, origin: (i32, i32), run: 
             }
         }
     } else {
-        let p = layout_path_run(l, m, run);
+        let mut p = Path::new();
+        for g in l.glyphs.iter().filter(|g| keep_glyph(g)) {
+            let gm = compose(m, &[1.0, 0.0, 0.0, 1.0, g.x, g.y]);
+            p.extend(&glyph_path(g, &gm));
+        }
+        for (i, u) in l.underlines.iter().enumerate() {
+            if keep(l.underline_runs.get(i).copied().unwrap_or(0)) {
+                p.extend(&Path::rect(u[0], u[1], u[2], u[3]).transformed(m));
+            }
+        }
         fill_into(&p, out, -ox as f32, -oy as f32);
     }
 }

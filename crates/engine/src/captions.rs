@@ -14,7 +14,10 @@ use serde_json::{Value, json};
 use filmcraft_captions::{Document, Format};
 use filmcraft_edit as edit;
 use filmcraft_edit::Edge;
-use filmcraft_project::{CaptionAlign, CaptionAnchor, CaptionFormat, CaptionStyle, CaptionTrack, ClipId, SequenceSettings, TrackId};
+use filmcraft_project::{
+    CaptionAlign, CaptionAnchor, CaptionFormat, CaptionSafeZone, CaptionStyle, CaptionTrack, ClipId, KineticMode, KineticStyle, SequenceSettings,
+    TrackId,
+};
 use filmcraft_time::{Tick, TimeDisplay, format_time};
 
 use crate::commands::{CommandSpec, always, bad, bool_p, f64_p, has_seq, str_p, time_p, u64_p};
@@ -153,6 +156,7 @@ fn style_preset_name_key(name: &str) -> String {
 }
 
 fn normalize_style(mut style: CaptionStyle) -> Option<CaptionStyle> {
+    style.kinetic = style.kinetic.normalized();
     if style.font.len() > MAX_STYLE_FONT_BYTES
         || style.font_style.len() > MAX_STYLE_FONT_BYTES
         || !style.size.is_finite()
@@ -422,6 +426,8 @@ fn caption_json(s: &Session, c: &filmcraft_project::Caption) -> Value {
         "text": c.text,
         "speaker": c.speaker,
         "settings": c.settings,
+        "words": c.words.len(),
+        "uncertainWords": c.words.iter().filter(|w| w.is_uncertain()).count(),
     })
 }
 
@@ -441,6 +447,12 @@ fn track_json(s: &Session, t: &CaptionTrack, index: usize) -> Value {
             "align": format!("{:?}", t.style.align).to_lowercase(), "anchor": format!("{:?}", t.style.anchor).to_lowercase(),
             "margin": t.style.margin, "lineSpacing": t.style.line_spacing, "outline": t.style.outline, "outlineColor": hex(t.style.outline_color),
             "fontStyle": t.style.font_style,
+            "kinetic": {
+                "mode": t.style.kinetic.mode.name(), "accent": hex(t.style.kinetic.accent),
+                "pill": t.style.kinetic.pill, "pillColor": hex(t.style.kinetic.pill_color),
+                "inactiveOpacity": t.style.kinetic.inactive_opacity, "popScale": t.style.kinetic.pop_scale,
+                "safeZone": t.style.kinetic.safe_zone.name(), "flagUncertain": t.style.kinetic.flag_uncertain,
+            },
         },
         "captions": t.captions.iter().map(|c| caption_json(s, c)).collect::<Vec<_>>(),
     })
@@ -469,6 +481,150 @@ fn delta_p(s: &Session, p: &Value) -> Option<Tick> {
         return Some(Tick(d));
     }
     p.get("deltaFrames").and_then(Value::as_i64).map(|f| s.sequence_rate().tick_of(f))
+}
+
+/// Word-timing coverage of a caption track, for the kinetic preview (§26/§29): how many
+/// blocks can actually animate, and how much to trust the timings. Confidence is capped
+/// below 1 — recogniser confidence is an uncalibrated proxy, never a measured accuracy.
+fn kinetic_summary(t: &CaptionTrack) -> Value {
+    let (mut timed_blocks, mut stale_blocks, mut words, mut uncertain) = (0usize, 0usize, 0usize, 0usize);
+    let mut conf_sum = 0.0f32;
+    for c in &t.captions {
+        if c.words.is_empty() {
+            continue;
+        }
+        if c.words_valid() {
+            timed_blocks += 1;
+            words += c.words.len();
+            uncertain += c.words.iter().filter(|w| w.is_uncertain()).count();
+            conf_sum += c.words.iter().map(|w| w.confidence.clamp(0.0, 1.0)).sum::<f32>();
+        } else {
+            stale_blocks += 1;
+        }
+    }
+    let mean_confidence = if words > 0 { (((conf_sum / words as f32).min(0.97) as f64) * 1000.0).round() / 1000.0 } else { 0.0 };
+    json!({
+        "track": t.id.0,
+        "language": t.language,
+        "captions": t.captions.len(),
+        "timedBlocks": timed_blocks,
+        "untimedBlocks": t.captions.len() - timed_blocks - stale_blocks,
+        "staleBlocks": stale_blocks,
+        "words": words,
+        "uncertainWords": uncertain,
+        "meanConfidence": mean_confidence,
+        "currentMode": t.style.kinetic.mode.name(),
+    })
+}
+
+/// Apply (or preview) a kinetic caption style on a track: Highlight / Reveal / Pop over
+/// the per-word timings Create Captions stored. Preview first (§26 assisted mode):
+/// `dryRun` reports coverage and changes nothing. A track with no usable word timings
+/// is refused with the way to get them, never silently left static.
+fn kinetic(s: &mut Session, p: &Value) -> Result<Value> {
+    let tid = track_param(s, p).ok_or_else(|| bad("captions.kinetic", "no such caption track"))?;
+    let seq = s.active_sequence().ok_or(EngineError::NoSequence)?;
+    let track = seq.caption_track(tid).ok_or_else(|| bad("captions.kinetic", "no such caption track"))?;
+    let mut kin: KineticStyle = track.style.kinetic.clone();
+    let mut font: Option<String> = None;
+    let mut size: Option<f32> = None;
+    if let Some(name) = str_p(p, "preset") {
+        let preset = filmcraft_project::kinetic_preset(name).ok_or_else(|| {
+            bad(
+                "captions.kinetic",
+                format!(
+                    "unknown kinetic preset `{name}` (have: {})",
+                    filmcraft_project::kinetic_presets().iter().map(|p| p.name).collect::<Vec<_>>().join(", ")
+                ),
+            )
+        })?;
+        kin = preset.kinetic;
+        font = preset.font.map(str::to_string);
+        size = preset.size;
+    }
+    if let Some(m) = str_p(p, "mode") {
+        kin.mode = KineticMode::from_name(m).ok_or_else(|| bad("captions.kinetic", format!("unknown mode `{m}` (off|highlight|reveal|pop)")))?;
+    }
+    if let Some(c) = p.get("accent").and_then(parse_color) {
+        kin.accent = c;
+    }
+    if let Some(c) = p.get("pillColor").and_then(parse_color) {
+        kin.pill_color = c;
+    }
+    if let Some(b) = bool_p(p, "pill") {
+        kin.pill = b;
+    }
+    if let Some(b) = bool_p(p, "flagUncertain") {
+        kin.flag_uncertain = b;
+    }
+    if let Some(v) = f64_p(p, "inactiveOpacity") {
+        kin.inactive_opacity = v as f32;
+    }
+    if let Some(v) = f64_p(p, "popScale") {
+        kin.pop_scale = v as f32;
+    }
+    if let Some(z) = str_p(p, "safeZone") {
+        kin.safe_zone = CaptionSafeZone::from_name(z).ok_or_else(|| bad("captions.kinetic", format!("unknown safeZone `{z}` (none|shorts)")))?;
+    }
+    if let Some(f) = str_p(p, "font") {
+        font = Some(f.to_string());
+    }
+    if let Some(v) = f64_p(p, "size") {
+        size = Some((v as f32).clamp(4.0, 400.0));
+    }
+    // Arabic narration gets an Arabic face unless the user picked a font: resolution
+    // falls back per character, so this shapes from craft-fonts' Noto Sans Arabic when
+    // present and degrades honestly when it is not.
+    if kin.is_on() && font.is_none() && track.language.to_ascii_lowercase().starts_with("ar") && matches!(track.style.font.trim(), "" | "Inter") {
+        font = Some("Noto Sans Arabic".into());
+    }
+    let kin = kin.normalized();
+    let mut summary = kinetic_summary(track);
+    let timed = summary["timedBlocks"].as_u64().unwrap_or(0);
+    let refusal = if kin.is_on() && timed == 0 {
+        Some(
+            "this caption track has no usable word timings, so kinetic captions cannot animate it. \
+             Captions created with transcript.createCaptions carry word timings; imported or hand-edited \
+             captions do not — regenerate the captions from the transcript first."
+                .to_string(),
+        )
+    } else if kin.is_on() && track.locked {
+        Some("the caption track is locked; unlock it to change its style".to_string())
+    } else {
+        None
+    };
+    if let Some(o) = summary.as_object_mut() {
+        o.insert("mode".into(), json!(kin.mode.name()));
+        o.insert("preset".into(), json!(str_p(p, "preset")));
+        o.insert("canApply".into(), json!(refusal.is_none()));
+        o.insert("reason".into(), json!(refusal));
+        o.insert(
+            "presets".into(),
+            json!(filmcraft_project::kinetic_presets().iter().map(|p| json!({"name": p.name, "label": p.label})).collect::<Vec<_>>()),
+        );
+    }
+    if bool_p(p, "dryRun").unwrap_or(false) {
+        summary["dryRun"] = json!(true);
+        summary["applied"] = json!(false);
+        return Ok(summary);
+    }
+    if let Some(reason) = &summary["reason"].as_str().map(str::to_string) {
+        return Err(bad("captions.kinetic", reason.clone()));
+    }
+    s.edit_sequence("Kinetic Captions", move |q, _, _| {
+        let t = q.caption_track_mut(tid).ok_or_else(|| bad("captions.kinetic", "no such caption track"))?;
+        t.style.kinetic = kin;
+        if let Some(f) = font {
+            t.style.font = f;
+        }
+        if let Some(z) = size {
+            t.style.size = z;
+        }
+        Ok(())
+    })?;
+    summary["dryRun"] = json!(false);
+    summary["applied"] = json!(true);
+    Ok(summary)
 }
 
 pub fn commands() -> Vec<CommandSpec> {
@@ -612,6 +768,18 @@ pub fn commands() -> Vec<CommandSpec> {
                         Some(o) => return Err(bad("captions.setStyle", format!("unknown anchor `{o}`"))),
                         None => {}
                     }
+                    if let Some(m) = str_p(&p, "kineticMode") {
+                        y.kinetic.mode =
+                            KineticMode::from_name(m).ok_or_else(|| bad("captions.setStyle", format!("unknown kineticMode `{m}`")))?;
+                    }
+                    if let Some(c) = p.get("kineticAccent").and_then(parse_color) {
+                        y.kinetic.accent = c;
+                    }
+                    if let Some(z) = str_p(&p, "safeZone") {
+                        y.kinetic.safe_zone =
+                            CaptionSafeZone::from_name(z).ok_or_else(|| bad("captions.setStyle", format!("unknown safeZone `{z}`")))?;
+                    }
+                    y.kinetic = y.kinetic.clone().normalized();
                     Ok(())
                 })?;
                 Ok(Value::Null)
@@ -858,6 +1026,15 @@ pub fn commands() -> Vec<CommandSpec> {
         }),
         spec("captions.next", "Go to Next Caption Segment", &["Sequence", "Captions"], Some("Cmd+Alt+Down"), "{}", has_captions, |s, _| step(s, true)),
         spec("captions.previous", "Go to Previous Caption Segment", &["Sequence", "Captions"], Some("Cmd+Alt+Up"), "{}", has_captions, |s, _| step(s, false)),
+        spec(
+            "captions.kinetic",
+            "Kinetic Captions…",
+            &["Sequence", "Captions"],
+            None,
+            r##"{"track":id|"C1"?,"preset":"arabic-highlight|arabic-reveal|arabic-pop|shorts-highlight"?,"mode":"off|highlight|reveal|pop"?,"accent":"#rrggbb[aa]"?,"pill":bool?,"pillColor":str?,"inactiveOpacity":0..1?,"popScale":1..1.6?,"safeZone":"none|shorts"?,"flagUncertain":bool?,"font":str?,"size":f32?,"dryRun":bool?}"##,
+            has_caption_track,
+            kinetic,
+        ),
         spec("captions.showAll", "Show All Caption Tracks", &["Sequence", "Captions"], None, "{}", has_caption_track, |s, _| show_all(s, true)),
         spec("captions.hideAll", "Hide All Caption Tracks", &["Sequence", "Captions"], None, "{}", has_caption_track, |s, _| show_all(s, false)),
         spec("captions.import", "Import Captions…", &[], None, r#"{"path":str,"name":str?,"language":str?}"#, always, |s, p| {

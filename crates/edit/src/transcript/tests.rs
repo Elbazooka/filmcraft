@@ -377,7 +377,7 @@ fn linked_seq() -> Sequence {
     q.audio_tracks[1].items.push(clip(102, 0.0, 10.0, 0.0));
     q.audio_tracks[1].sync_lock = false;
     let mut ct = filmcraft_project::CaptionTrack::new(TrackId(900), "Subtitle".into(), filmcraft_project::CaptionFormat::Subtitle);
-    ct.captions.push(Caption { id: ClipId(200), start: s(7.0), duration: s(1.0), text: "after".into(), speaker: None, cue_id: None, settings: String::new() });
+    ct.captions.push(Caption { id: ClipId(200), start: s(7.0), duration: s(1.0), text: "after".into(), speaker: None, cue_id: None, settings: String::new(), words: Vec::new() });
     q.caption_tracks.push(ct);
     q
 }
@@ -602,3 +602,28 @@ fn duplicate_window_limits_search() {
     assert!(find_duplicates(&w, narrow).is_empty(), "second occurrence starts after the window");
     assert_eq!(find_duplicates(&w, DuplicateOptions::default()).len(), 1);
 }
+
+#[test]
+fn caption_blocks_carry_arabic_word_timings_as_spoken() {
+    // Egyptian dialect exactly as spoken: timings + byte ranges ride along for kinetic
+    // captions, the text is never rewritten.
+    let w = seq_words(&[("أهلا", 0.92), ("بيكم", 0.9), ("عاملين", 0.4), ("إيه؟", 0.95)]);
+    let blocks = caption_blocks(&w, &CaptionRules::default(), R);
+    assert_eq!(blocks.len(), 1);
+    let b = &blocks[0];
+    assert_eq!(b.text, "أهلا بيكم عاملين إيه؟");
+    assert_eq!(b.word_spans.len(), 4);
+    for (span, word) in b.word_spans.iter().zip(&w) {
+        assert_eq!(&b.text[span.byte_start..span.byte_end], word.text);
+        assert_eq!(span.confidence, word.confidence);
+    }
+    assert!(b.word_spans[2].is_uncertain());
+    assert_eq!(b.word_spans[0].start, Tick::ZERO, "offsets are relative to the block");
+    // and they survive into captions, valid against the caption text
+    let mut next = 500;
+    let caps = blocks_to_captions(&blocks, &mut ctx(&mut next));
+    assert_eq!(caps[0].words.len(), 4);
+    assert!(caps[0].words_valid());
+    assert_eq!(caps[0].active_word(s(2.2)), Some(2));
+}
+

@@ -55,6 +55,7 @@ pub fn track_from_document(doc: &Document, id: TrackId, name: &str, format: Capt
             speaker: c.speaker.clone(),
             cue_id: c.id.clone(),
             settings: c.settings.clone(),
+            words: Vec::new(),
         })
         .collect();
     t.sort();
@@ -62,7 +63,8 @@ pub fn track_from_document(doc: &Document, id: TrackId, name: &str, format: Capt
 }
 
 /// The document for a caption track (for export). `offset` is subtracted from every time (export
-/// of a range starting later than zero).
+/// of a range starting later than zero). Word timings are a burn-in treatment, not caption
+/// file data: export is byte-identical whether or not kinetic captions are on.
 pub fn document_from_track(t: &CaptionTrack, offset: filmcraft_time::Tick) -> Document {
     Document {
         cues: t
@@ -139,5 +141,33 @@ mod tests {
         assert_eq!(track_format(Format::Mcc), CaptionFormat::Cea708);
         assert_eq!(track_format(Format::Stl), CaptionFormat::Teletext);
         assert_eq!(track_format(Format::Srt), CaptionFormat::Subtitle);
+    }
+    #[test]
+    fn word_timings_and_kinetic_style_do_not_change_export() {
+        let sec = filmcraft_time::TICKS_PER_SECOND;
+        let mut t = CaptionTrack::new(TrackId(1), "ar".into(), CaptionFormat::Subtitle);
+        t.language = "ar".into();
+        t.style.kinetic.mode = filmcraft_project::KineticMode::Highlight;
+        t.captions.push(Caption {
+            id: ClipId(1),
+            start: Tick(0),
+            duration: Tick(2 * sec),
+            text: "أهلا بيكم".into(),
+            speaker: None,
+            cue_id: None,
+            settings: String::new(),
+            words: vec![filmcraft_project::CaptionWord {
+                start: Tick(0),
+                end: Tick(sec),
+                byte_start: 0,
+                byte_end: "أهلا".len(),
+                confidence: 0.9,
+            }],
+        });
+        let with = write(&document_from_track(&t, Tick::ZERO), Format::Srt, write_options(false, None));
+        t.captions[0].words.clear();
+        t.style.kinetic.mode = filmcraft_project::KineticMode::Off;
+        let without = write(&document_from_track(&t, Tick::ZERO), Format::Srt, write_options(false, None));
+        assert_eq!(with, without, "SRT export is identical with kinetic timings on or off");
     }
 }

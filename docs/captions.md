@@ -65,7 +65,8 @@ Details of each format and the SCC encoder are in craft-libs' [`crates/captions/
 | `edit.copy` / `edit.cut` / `edit.paste` / `edit.pasteInsert` | ⌘C / ⌘X / ⌘V / ⇧⌘V with only captions selected | captions paste at the playhead on the tracks they came from, overwriting (Paste Insert pushes later captions on); Paste places whichever of clips or captions was copied last |
 | `captions.select`, `captions.goTo` | click / number button | `captions`, `add` / `caption` |
 | `captions.setTrack` | caption track header (eye, lock) | `track`, `name`, `format`, `language`, `enabled`, `locked`, `syncLock` |
-| `captions.setStyle` | Text panel style strip | `track`, `font`, `fontStyle`, `size`, `color`, `background`, `backgroundColor`, `outline`, `outlineColor`, `align`, `anchor`, `margin`, `lineSpacing`, `reset` |
+| `captions.setStyle` | Text panel style strip | `track`, `font`, `fontStyle`, `size`, `color`, `background`, `backgroundColor`, `outline`, `outlineColor`, `align`, `anchor`, `margin`, `lineSpacing`, `reset`, `kineticMode`, `kineticAccent`, `safeZone` |
+| `captions.kinetic` | Sequence ▸ Captions ▸ Kinetic Captions… | `track`, `preset` (`arabic-highlight`, `arabic-reveal`, `arabic-pop`, `shorts-highlight`), `mode` (`off`, `highlight`, `reveal`, `pop`), `accent`, `pill`, `pillColor`, `inactiveOpacity`, `popScale`, `safeZone` (`none`, `shorts`), `flagUncertain`, `font`, `size`, `dryRun` |
 | `captions.deleteTrack` | | `track` |
 | `captions.import` / `captions.export` | File ▸ Export ▸ Captions… | `path`; import: `name`, `language` (default: the file's TTML `xml:lang`, else `en`); export: `format`, `track`, `dropFrame`. TTML and DFXP exports write the track's language as `xml:lang` |
 | `captions.list` | (query) | `track` — tracks, styles and captions with timecodes (a `track` that names no caption track is an error) |
@@ -97,3 +98,27 @@ Captions are set in the track's font and font style (Inter SemiBold by default, 
 kerning, bidi); italics/bold markup is not yet drawn differently. The captions of a nested sequence
 are part of the nest's picture: they are drawn wherever the nest is shown, in the Program monitor
 and in every export, whether or not the outer sequence shows or burns in its own.
+
+## Kinetic captions (word-timed)
+
+Captions created from a transcript carry per-word timings (offsets from the block start,
+byte ranges in the block text, recogniser confidence). `captions.kinetic` applies a
+word-by-word treatment — **Highlight** (spoken word in the accent colour over an optional
+pill, the rest dimmed), **Reveal** (words appear as spoken) or **Pop** (highlight plus the
+spoken word scales up in place) — with Arabic-first presets and a Shorts/Reels/TikTok
+9:16 safe zone that keeps the caption band above the platform description block and clear
+of the right action rail.
+
+Preview first: `dryRun` reports how many blocks carry usable timings, how many words are
+uncertain, and mean confidence (capped below 100% — it is an uncalibrated proxy), and
+changes nothing. A track with no usable word timings (imported or hand-edited captions)
+is refused with the remedy: regenerate from the transcript. Hand-editing a caption's text
+drops its timings rather than highlighting the wrong words; split/merge/trim/ripple keep
+timings in sync. Uncertain words (confidence < 0.60) can be underlined amber for review
+(`flagUncertain`); they are never corrected automatically, and the flag can be turned off
+for a clean final render.
+
+Rendering shapes each line once and restyles the shaped glyphs of the spoken word by
+cluster byte range, so Arabic joining and line layout never change as words light up; a
+line too wide for the safe area shrinks the font instead of re-wrapping. Word timings are
+a burn-in treatment only: SRT/WebVTT/TTML export is byte-identical with kinetic on or off.

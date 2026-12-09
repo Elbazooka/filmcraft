@@ -317,3 +317,48 @@ fn find_duplicates_preview_then_confirmed_removal_and_undo() {
     assert_eq!(words(&mut s).len(), 6, "one undo step");
     assert_eq!(s.active_sequence().unwrap().duration(), before);
 }
+
+#[test]
+fn kinetic_captions_preview_apply_undo_and_refusal() {
+    let (mut s, item, _) = session();
+    s.execute("transcript.generate", json!({ "items": [item.0] })).unwrap();
+    let r = s.execute("transcript.createCaptions", json!({ "maxChars": 32 })).unwrap();
+    assert_eq!(r["timedWords"], 6, "word timings carried into captions: {r}");
+    // preview first: coverage reported, nothing applied
+    let r = s.execute("captions.kinetic", json!({ "preset": "arabic-highlight", "dryRun": true })).unwrap();
+    assert_eq!(r["dryRun"], true);
+    assert_eq!(r["applied"], false);
+    assert_eq!(r["canApply"], true, "{r}");
+    assert_eq!(r["timedBlocks"], 2);
+    assert_eq!(r["words"], 6);
+    assert!(r["meanConfidence"].as_f64().unwrap() <= 0.97, "confidence never 100%");
+    assert_eq!(s.active_sequence().unwrap().caption_tracks[0].style.kinetic.mode, filmcraft_project::KineticMode::Off);
+    // apply: one undo step
+    let r = s.execute("captions.kinetic", json!({ "preset": "shorts-highlight" })).unwrap();
+    assert_eq!(r["applied"], true);
+    let st = &s.active_sequence().unwrap().caption_tracks[0].style;
+    assert_eq!(st.kinetic.mode, filmcraft_project::KineticMode::Highlight);
+    assert_eq!(st.kinetic.safe_zone, filmcraft_project::CaptionSafeZone::Shorts);
+    assert_eq!(st.font, "Noto Sans Arabic");
+    s.execute("edit.undo", json!({})).unwrap();
+    assert_eq!(s.active_sequence().unwrap().caption_tracks[0].style.kinetic.mode, filmcraft_project::KineticMode::Off);
+    // unknown preset/mode are clear errors
+    assert!(s.execute("captions.kinetic", json!({ "preset": "nope" })).is_err());
+    assert!(s.execute("captions.kinetic", json!({ "mode": "spin" })).is_err());
+}
+
+#[test]
+fn kinetic_captions_refuse_a_track_without_word_timings() {
+    let mut s = Session::default();
+    s.execute("file.openDemoProject", json!({})).unwrap();
+    s.execute("captions.newTrack", json!({})).unwrap();
+    s.execute("captions.add", json!({ "text": "hand written", "seconds": 1.0 })).unwrap();
+    let r = s.execute("captions.kinetic", json!({ "mode": "highlight", "dryRun": true })).unwrap();
+    assert_eq!(r["canApply"], false, "{r}");
+    assert!(r["reason"].as_str().unwrap().contains("transcript.createCaptions"), "{r}");
+    let err = s.execute("captions.kinetic", json!({ "mode": "highlight" })).unwrap_err().to_string();
+    assert!(err.contains("word timings"), "{err}");
+    // turning kinetic off is always allowed
+    let r = s.execute("captions.kinetic", json!({ "mode": "off" })).unwrap();
+    assert_eq!(r["applied"], true);
+}

@@ -32,6 +32,7 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "sequence.transcribe" => (tl!("Transcribe Sequence"), "transcribe", tl!("Transcribe")),
         "transcript.removeFillers" => (tl!("Remove Filler Words"), "removeFillers", tl!("Remove Fillers")),
         "transcript.findDuplicates" => (tl!("Find Repeated Speech"), "findDuplicates", tl!("Remove Accepted")),
+        "captions.kinetic" => (tl!("Kinetic Captions"), "kineticCaptions", tl!("Apply Kinetic Style")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -61,6 +62,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "sequence.transcribe" => "sequence.transcribe",
         "transcript.removeFillers" => "transcript.removeFillers",
         "transcript.findDuplicates" => "transcript.findDuplicates",
+        "captions.kinetic" => "captions.kinetic",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -106,7 +108,7 @@ pub fn route(app: &mut FilmcraftApp, ctx: &egui::Context, id: &str, params: &Val
             if k == "rows" || k == "bin" || k == "item" || k == "items" {
                 continue;
             }
-            if k == "color" {
+            if k == "color" || k == "accent" {
                 let c = v.as_str().and_then(filmcraft_color::parse_hex).unwrap_or([0.0, 0.0, 0.0, 1.0]);
                 fields.set(k, FieldValue::Color([c[0], c[1], c[2]]));
             } else if let Ok(value) = serde_json::from_value::<FieldValue>(v.clone()) {
@@ -190,6 +192,17 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
                 values[format!("accept.{i}")] = json!(false);
             }
             (values, info)
+        }
+        "captions.kinetic" => {
+            // Coverage is computed up front so the dialog can say honestly how many
+            // blocks will actually animate before anything is applied (§26 preview).
+            let info = s.execute("captions.kinetic", json!({"dryRun": true})).unwrap_or_else(|_| json!({}));
+            let mode = info["currentMode"].as_str().unwrap_or("highlight");
+            let mode = if mode == "off" { "highlight" } else { mode };
+            (
+                json!({"preset":"custom","mode":mode,"accent":"#ffd166","size":54.0,"safeZone":"none","pill":true,"flagUncertain":true,"preview":true}),
+                info,
+            )
         }
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
         "transcript.removeFillers" => (json!({"preview":true,"includeReview":false}), Value::Null),
@@ -513,6 +526,61 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
                 ));
             }
             rows
+        }
+        "captions.kinetic" => {
+            let coverage = format!(
+                "{} of {} caption block(s) carry word timings ({} words, {} uncertain). Blocks without timings stay static; regenerate captions from the transcript to time them.",
+                info["timedBlocks"].as_u64().unwrap_or(0),
+                info["captions"].as_u64().unwrap_or(0),
+                info["words"].as_u64().unwrap_or(0),
+                info["uncertainWords"].as_u64().unwrap_or(0),
+            );
+            vec![
+                choice(
+                    "preset",
+                    tl!("Preset"),
+                    &[
+                        ("custom", tl!("Custom (below)")),
+                        ("arabic-highlight", tl!("Arabic Highlight")),
+                        ("arabic-reveal", tl!("Arabic Reveal")),
+                        ("arabic-pop", tl!("Arabic Pop")),
+                        ("shorts-highlight", tl!("Shorts Highlight (9:16 safe zone)")),
+                    ],
+                    true,
+                ),
+                choice(
+                    "mode",
+                    tl!("Word treatment"),
+                    &[
+                        ("highlight", tl!("Highlight spoken word")),
+                        ("reveal", tl!("Reveal as spoken")),
+                        ("pop", tl!("Pop spoken word")),
+                        ("off", tl!("Off (static captions)")),
+                    ],
+                    true,
+                )
+                .visible_when("preset", "custom"),
+                Param::new("accent", tl!("Accent colour"), ParamKind::color(None)),
+                Param::number("size", tl!("Font size"), 54.0, 1.0, 0).bounds(Some(12.0), Some(160.0)),
+                choice(
+                    "safeZone",
+                    tl!("Safe zone"),
+                    &[("none", tl!("None")), ("shorts", tl!("Shorts / Reels / TikTok (9:16)"))],
+                    true,
+                )
+                .visible_when("preset", "custom"),
+                check("pill", tl!("Background pill behind the spoken word")),
+                check("flagUncertain", tl!("Underline uncertain words for review")),
+                check("preview", tl!("Preview only (don't apply yet)")),
+                Param::custom("kineticNote", "", move |ui, _, _| {
+                    Text::new(format!(
+                        "{coverage} The whole line is shaped once and the spoken word is restyled over its shaped glyphs, so Arabic joining never breaks. Uncertain words are flagged, never corrected."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ]
         }
         "sequence.normalizeMixTrack" => {
             vec![Param::number("db", tl!("Normalize Mix Track to"), 0.0, 1.0, 1).bounds(Some(-96.0), Some(24.0)).unit(UnitKind::Decibels)]
@@ -906,6 +974,46 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
         app.ui.status = format!("Removed {} repeated passage(s).", result["accepted"].as_u64().unwrap_or(0));
         return Ok(None);
     }
+    if command == "captions.kinetic" {
+        // Preview first (§26): report timing coverage without changing the style;
+        // unchecking Preview applies the preset/custom style (one undo step).
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        if let Some(m) = p.as_object_mut() {
+            m.remove("preview");
+            if m.get("preset").and_then(Value::as_str) == Some("custom") {
+                m.remove("preset");
+            } else {
+                // a preset is data: its accent/size/safe-zone win over the custom fields
+                for k in ["mode", "accent", "size", "safeZone", "pill", "flagUncertain"] {
+                    m.remove(k);
+                }
+            }
+            if preview {
+                m.insert("dryRun".into(), json!(true));
+            }
+        }
+        let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
+        if preview {
+            if result["canApply"] != true {
+                return Ok(Some(result["reason"].as_str().unwrap_or("Cannot apply kinetic captions.").to_string()));
+            }
+            return Ok(Some(format!(
+                "{} mode: {} of {} block(s) will animate ({} timed words, {} uncertain, mean confidence {}%). Uncheck Preview and click Apply Kinetic Style.",
+                result["mode"].as_str().unwrap_or_default(),
+                result["timedBlocks"].as_u64().unwrap_or(0),
+                result["captions"].as_u64().unwrap_or(0),
+                result["words"].as_u64().unwrap_or(0),
+                result["uncertainWords"].as_u64().unwrap_or(0),
+                (result["meanConfidence"].as_f64().unwrap_or(0.0) * 100.0).round(),
+            )));
+        }
+        app.ui.status = format!(
+            "Kinetic captions applied: {} of {} block(s) animate (one undo step).",
+            result["timedBlocks"].as_u64().unwrap_or(0),
+            result["captions"].as_u64().unwrap_or(0)
+        );
+        return Ok(None);
+    }
     let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
     if command == "edit.find" {
         return Ok(Some(tlf!("Match {n} of {total}", n = result["index"].as_u64().unwrap_or(0) + 1, total = result["matches"].as_u64().unwrap_or(0))));
@@ -946,6 +1054,9 @@ impl FormOwner for MenuForm {
         }
         if let Some(color) = fields.color("color") {
             p["color"] = json!(filmcraft_color::to_hex([color[0], color[1], color[2], 1.0]));
+        }
+        if let Some(color) = fields.color("accent") {
+            p["accent"] = json!(filmcraft_color::to_hex([color[0], color[1], color[2], 1.0]));
         }
         for key in ["item", "items", "bin"] {
             if let Some(v) = self.carried.get(key) {

@@ -1058,7 +1058,8 @@ fn create_captions(s: &mut Session, p: &Value) -> Result<Value> {
         st.caption_selection.clear();
         Ok(tid)
     })?;
-    Ok(json!({"track": tid.0, "captions": n, "language": language, "uncertainWords": uncertain.len(), "uncertain": uncertain}))
+    let timed_words: usize = blocks.iter().map(|b| b.word_spans.len()).sum();
+    Ok(json!({"track": tid.0, "captions": n, "language": language, "timedWords": timed_words, "uncertainWords": uncertain.len(), "uncertain": uncertain}))
 }
 
 fn models(_: &mut Session, _: &Value) -> Result<Value> {

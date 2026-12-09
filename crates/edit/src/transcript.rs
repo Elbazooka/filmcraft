@@ -21,7 +21,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filmcraft_project::{Caption, ClipId, ItemId, Sequence, TrackId, Transcript};
+use filmcraft_project::{Caption, CaptionWord, ClipId, ItemId, Sequence, TrackId, Transcript};
 use filmcraft_time::{FrameRate, TICKS_PER_SECOND, Tick, TimeRange};
 
 use crate::EditCtx;
@@ -648,6 +648,9 @@ pub struct CaptionBlock {
     pub speaker: Option<String>,
     /// The word index range it shows.
     pub words: std::ops::Range<usize>,
+    /// Per-word timings (offsets from the block start) and byte ranges in `text`, for
+    /// kinetic captions. The text is the words as spoken, joined — never rewritten.
+    pub word_spans: Vec<CaptionWord>,
 }
 
 /// Lay words out as caption blocks: words fill lines of at most `max_chars` (a longer single word
@@ -700,14 +703,24 @@ pub fn caption_blocks(words: &[SeqWord], rules: &CaptionRules, rate: FrameRate) 
     let mut out: Vec<CaptionBlock> = Vec::new();
     for g in groups {
         let mut text_lines: Vec<String> = vec![String::new()];
+        // byte offset of each word in the joined text, tracked as the lines are built so
+        // kinetic highlighting can restyle the shaped glyphs of exactly that word
+        let mut spans: Vec<(usize, usize)> = Vec::with_capacity(g.len());
+        let mut byte = 0usize;
         for w in &words[g.clone()] {
             let Some(l) = text_lines.last_mut() else { break };
             if l.is_empty() {
+                spans.push((byte, byte + w.text.len()));
+                byte += w.text.len();
                 l.push_str(&w.text);
             } else if l.chars().count() + 1 + w.text.chars().count() <= max_chars {
+                spans.push((byte + 1, byte + 1 + w.text.len()));
+                byte += 1 + w.text.len();
                 l.push(' ');
                 l.push_str(&w.text);
             } else {
+                spans.push((byte + 1, byte + 1 + w.text.len()));
+                byte += 1 + w.text.len();
                 text_lines.push(w.text.clone());
             }
         }
@@ -716,13 +729,37 @@ pub fn caption_blocks(words: &[SeqWord], rules: &CaptionRules, rate: FrameRate) 
         if end < words[g.end - 1].end {
             end += fd;
         }
-        out.push(CaptionBlock { start, end: end.max(start + fd), text: text_lines.join("\n"), speaker: words[g.start].speaker.clone(), words: g });
+        let word_spans = words[g.clone()]
+            .iter()
+            .zip(&spans)
+            .map(|(w, &(byte_start, byte_end))| CaptionWord {
+                start: (w.start - start).max(Tick::ZERO),
+                end: (w.end - start).max((w.start - start).max(Tick::ZERO)),
+                byte_start,
+                byte_end,
+                confidence: w.confidence,
+            })
+            .collect();
+        out.push(CaptionBlock {
+            start,
+            end: end.max(start + fd),
+            text: text_lines.join("\n"),
+            speaker: words[g.start].speaker.clone(),
+            words: g,
+            word_spans,
+        });
     }
     // no overlaps, minimum duration (into the silence after a block, never over the next one)
     for i in 0..out.len() {
         if i > 0 {
             let min_start = out[i - 1].end + gap;
             if out[i].start < min_start {
+                // word offsets are relative to the block start: shift them with it
+                let shift = min_start - out[i].start;
+                for w in &mut out[i].word_spans {
+                    w.start = (w.start - shift).max(Tick::ZERO);
+                    w.end = (w.end - shift).max(w.start);
+                }
                 out[i].start = min_start;
                 out[i].end = out[i].end.max(min_start + fd);
             }
@@ -756,6 +793,7 @@ pub fn blocks_to_captions(blocks: &[CaptionBlock], ctx: &mut EditCtx) -> Vec<Cap
             speaker: b.speaker.clone(),
             cue_id: None,
             settings: String::new(),
+            words: b.word_spans.clone(),
         })
         .collect()
 }
