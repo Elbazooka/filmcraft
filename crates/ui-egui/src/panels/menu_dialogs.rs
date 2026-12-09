@@ -42,6 +42,9 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "pacing.analyze" => (tl!("Pacing & Retention"), "pacing", tl!("Apply Accepted Fixes")),
         "audio.voiceChain" => (tl!("Voice Chain (Audio Intelligence)"), "voiceChain", tl!("Apply Voice Chain")),
         "sfx.propose" => (tl!("SFX Intelligence"), "sfx", tl!("Apply Accepted")),
+        "formats.propose" => (tl!("Multi-Format Repurposing"), "formats", tl!("Generate Accepted")),
+        "variants.propose" => (tl!("Alternative Edits"), "variants", tl!("Generate Accepted")),
+        "assets.list" => (tl!("Media Asset Manager"), "assets", tl!("Search")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -81,6 +84,9 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "pacing.analyze" => "pacing.analyze",
         "audio.voiceChain" => "audio.voiceChain",
         "sfx.propose" => "sfx.propose",
+        "formats.propose" => "formats.propose",
+        "variants.propose" => "variants.propose",
+        "assets.list" => "assets.list",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -315,6 +321,31 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
                 values[key] = json!(false);
             }
             (values, info)
+        }
+        "formats.propose" => {
+            // Formats are an explicit output-size choice (not an AI accept), so
+            // 9:16 starts ticked as the common case; untick freely. Preview
+            // still gates generation (spec §26).
+            let info = s.execute("formats.propose", json!({"dryRun": true})).unwrap_or_else(|_| json!({"formats": []}));
+            let mut values = json!({"preview": true});
+            for f in info["formats"].as_array().map(|a| a.iter()).into_iter().flatten() {
+                let id = f["format"].as_str().unwrap_or_default();
+                values[format!("accept.{id}")] = json!(id == "9:16");
+            }
+            (values, info)
+        }
+        "variants.propose" => {
+            // Variants computed up front; Accept never pre-checked (§26).
+            let info = s.execute("variants.propose", json!({"dryRun": true})).unwrap_or_else(|_| json!({"variants": []}));
+            let mut values = json!({"preview": true});
+            for v in info["variants"].as_array().map(|a| a.iter()).into_iter().flatten() {
+                values[format!("accept.{}", v["id"].as_str().unwrap_or_default())] = json!(false);
+            }
+            (values, info)
+        }
+        "assets.list" => {
+            let info = s.execute("assets.list", json!({})).unwrap_or_else(|_| json!({"assets": [], "summary": {}}));
+            (json!({"query": "", "unusedOnly": false}), info)
         }
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
         "transcript.removeFillers" => (json!({"preview":true,"includeReview":false}), Value::Null),
@@ -1082,6 +1113,111 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
             }
             rows
         }
+        "formats.propose" => {
+            let mut rows = vec![
+                check("preview", tl!("Preview only (don't generate yet)")),
+                Param::custom("formatsNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Each ticked format becomes a new independent sequence: Smart Reframe face tracking (centre-crop fallback with a warning), captions in the format safe zone, graphics re-anchored, SFX/ambience copied. The source sequence is never modified and stays active. No music ever: generation is refused while the guard flags source clips. 9:16 starts ticked as the common output size; untick freely."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ];
+            let guard = info["musicGuard"]["count"].as_u64().unwrap_or(0);
+            if guard > 0 {
+                rows.push(Param::content_line(
+                    "musicGuard",
+                    format!("⚠ No-music guard flags {guard} clip(s) in the source; generation is refused until they are removed or retyped."),
+                ));
+            }
+            for f in info["formats"].as_array().map(|a| a.iter()).into_iter().flatten() {
+                let pct = (f["confidence"].as_f64().unwrap_or(0.0) * 100.0).round();
+                rows.push(check(
+                    &format!("accept.{}", f["format"].as_str().unwrap_or_default()),
+                    &format!(
+                        "{} — {}×{} ({pct}%){}",
+                        f["label"].as_str().unwrap_or_default(),
+                        f["width"].as_u64().unwrap_or(0),
+                        f["height"].as_u64().unwrap_or(0),
+                        if f["alreadyThisAspect"] == json!(true) { " — source already this aspect" } else { "" }
+                    ),
+                ));
+                for w in f["warnings"].as_array().into_iter().flatten() {
+                    rows.push(Param::content_line("formatWarning", format!("⚠ {}", w.as_str().unwrap_or_default())));
+                }
+            }
+            rows
+        }
+        "variants.propose" => {
+            let mut rows = vec![
+                check("preview", tl!("Preview only (don't generate yet)")),
+                Param::custom("variantsNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Alternative edits as new independent sequences with a measured diff summary; the source is never modified. Tight removes hesitation fillers and long pauses (review words kept), Hook-first opens on the strongest segment verbatim (review the new narrative order), Calm drifts stills slowly and lowers SFX/ambience. Tick Accept only for variants you reviewed."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ];
+            for v in info["variants"].as_array().map(|a| a.iter()).into_iter().flatten() {
+                if v["available"] == json!(true) {
+                    let pct = (v["confidence"].as_f64().unwrap_or(0.0) * 100.0).round();
+                    rows.push(check(
+                        &format!("accept.{}", v["id"].as_str().unwrap_or_default()),
+                        &format!("Accept {} ({pct}%, {} risk): {}", v["label"].as_str().unwrap_or_default(), v["risk"].as_str().unwrap_or_default(), v["evidence"].as_str().unwrap_or_default()),
+                    ));
+                    for c in v["plannedChanges"].as_array().into_iter().flatten() {
+                        rows.push(Param::content_line("variantChange", format!("• {}", c.as_str().unwrap_or_default())));
+                    }
+                } else {
+                    rows.push(Param::content_line(
+                        "variantUnavailable",
+                        format!("{} — unavailable: {}", v["label"].as_str().unwrap_or_default(), v["unavailableReason"].as_str().unwrap_or_default()),
+                    ));
+                }
+            }
+            rows
+        }
+        "assets.list" => {
+            let summary = &info["summary"];
+            let mut summary_text = format!(
+                "{} asset(s) · {} unused · {} missing · {} offline · {} duplicate group(s) · {} music-flagged\n",
+                summary["total"].as_u64().unwrap_or(0),
+                summary["unused"].as_u64().unwrap_or(0),
+                summary["missing"].as_u64().unwrap_or(0),
+                summary["offline"].as_u64().unwrap_or(0),
+                summary["duplicateGroups"].as_u64().unwrap_or(0),
+                summary["musicFlagged"].as_u64().unwrap_or(0),
+            );
+            for a in info["assets"].as_array().map(|x| x.iter().take(20)).into_iter().flatten() {
+                summary_text.push_str(&format!(
+                    "[{}] {} — {} · {} clip(s){}{}{}\n",
+                    a["type"].as_str().unwrap_or_default(),
+                    a["name"].as_str().unwrap_or_default(),
+                    a["status"].as_str().unwrap_or_default(),
+                    a["clipCount"].as_u64().unwrap_or(0),
+                    if a["unused"] == json!(true) { " · unused" } else { "" },
+                    if a["duplicateOf"].is_number() { " · duplicate" } else { "" },
+                    if a["musicGuard"] == json!(true) { " · ⚠ music guard" } else { "" },
+                ));
+            }
+            vec![
+                text("query", tl!("Search name or path")),
+                check("unusedOnly", tl!("Unused only")),
+                Param::custom("assetsSummary", "", move |ui, _, _| Text::new(summary_text.clone()).shade(Shade::Muted).show(ui)).full_width(),
+                Param::custom("assetsNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Read-only inventory. Provenance is stated, never invented: user-provided media has no recorded licence — verify before publishing. Missing media relinks via Link Media / media.relink."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ]
+        }
         "sequence.simplify" => vec![
             text("name", tl!("Sequence Name")),
             Param::section(tl!("Remove")),
@@ -1468,6 +1604,100 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
         let result = app.session.execute(command, json!({"targetSeconds": 45, "confirm": confirm})).map_err(|e| e.to_string())?;
         app.ui.status = format!("Generated {} Short(s) as independent 9:16 sequences (one undo step).", result["generated"].as_u64().unwrap_or(0));
         return Ok(None);
+    }
+    if command == "formats.propose" {
+        // Preview first (§26): list formats with confidence and warnings.
+        // Generating sends only the ticked formats; each becomes an independent
+        // sequence and the batch folds into one grouped undo step.
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        let found = app.session.execute(command, json!({"dryRun": true})).map_err(|e| e.to_string())?;
+        let formats = found["formats"].as_array().cloned().unwrap_or_default();
+        if preview {
+            let list: Vec<String> = formats
+                .iter()
+                .map(|f| {
+                    format!(
+                        "{} {}×{} ({}%)",
+                        f["format"].as_str().unwrap_or_default(),
+                        f["width"].as_u64().unwrap_or(0),
+                        f["height"].as_u64().unwrap_or(0),
+                        (f["confidence"].as_f64().unwrap_or(0.0) * 100.0).round()
+                    )
+                })
+                .collect();
+            let guard = found["musicGuard"]["count"].as_u64().unwrap_or(0);
+            return Ok(Some(format!(
+                "Formats: {}.{} Tick the formats to generate, uncheck Preview, and click Generate Accepted.",
+                list.join("; "),
+                if guard > 0 {
+                    format!(" ⚠ No-music guard flags {guard} source clip(s); generation is refused until they are removed or retyped.")
+                } else {
+                    String::new()
+                }
+            )));
+        }
+        let confirm: Vec<Value> = formats
+            .iter()
+            .filter(|f| p[format!("accept.{}", f["format"].as_str().unwrap_or_default())].as_bool().unwrap_or(false))
+            .map(|f| json!({"format": f["format"]}))
+            .collect();
+        if confirm.is_empty() {
+            return Ok(Some(tl!("No format ticked; nothing generated.").into()));
+        }
+        let result = app.session.execute(command, json!({"confirm": confirm})).map_err(|e| e.to_string())?;
+        app.ui.status = format!("Generated {} format sequence(s) (one undo step); source stays active.", result["generated"].as_u64().unwrap_or(0));
+        return Ok(None);
+    }
+    if command == "variants.propose" {
+        // Preview first (§26): list variants with evidence and planned changes.
+        // Generating sends only the ticked variants as explicit confirms.
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        let found = app.session.execute(command, json!({"dryRun": true})).map_err(|e| e.to_string())?;
+        let variants = found["variants"].as_array().cloned().unwrap_or_default();
+        if preview {
+            let list: Vec<String> = variants
+                .iter()
+                .map(|v| {
+                    if v["available"] == json!(true) {
+                        format!("{} ({}%)", v["label"].as_str().unwrap_or_default(), (v["confidence"].as_f64().unwrap_or(0.0) * 100.0).round())
+                    } else {
+                        format!("{} — unavailable", v["label"].as_str().unwrap_or_default())
+                    }
+                })
+                .collect();
+            return Ok(Some(format!("Variants: {}. Tick Accept, uncheck Preview, and click Generate Accepted.", list.join("; "))));
+        }
+        let confirm: Vec<Value> = variants
+            .iter()
+            .filter(|v| v["available"] == json!(true) && p[format!("accept.{}", v["id"].as_str().unwrap_or_default())].as_bool().unwrap_or(false))
+            .map(|v| json!({"id": v["id"]}))
+            .collect();
+        if confirm.is_empty() {
+            return Ok(Some(tl!("No variant accepted; nothing generated.").into()));
+        }
+        let result = app.session.execute(command, json!({"confirm": confirm})).map_err(|e| e.to_string())?;
+        app.ui.status = format!("Generated {} alternative edit(s) (one undo step); source stays active.", result["generated"].as_u64().unwrap_or(0));
+        return Ok(None);
+    }
+    if command == "assets.list" {
+        // Read-only inventory; Search re-queries and reports in the status line.
+        let result = app
+            .session
+            .execute(command, json!({"query": p["query"].as_str().unwrap_or_default(), "unusedOnly": p["unusedOnly"].as_bool().unwrap_or(false)}))
+            .map_err(|e| e.to_string())?;
+        let names: Vec<String> = result["assets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(10)
+            .map(|a| format!("[{}] {}", a["type"].as_str().unwrap_or_default(), a["name"].as_str().unwrap_or_default()))
+            .collect();
+        return Ok(Some(format!(
+            "{} asset(s) match. {}{}",
+            result["count"].as_u64().unwrap_or(0),
+            names.join("; "),
+            if result["count"].as_u64().unwrap_or(0) > 10 { " …" } else { "" }
+        )));
     }
     if command == "sfx.propose" {
         // Preview first (§26 assisted mode): list proposals with evidence, level and

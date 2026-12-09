@@ -38,6 +38,8 @@ const OPERATIONS: &[(&str, &str)] = &[
     ("shorts", "Shorts candidates"),
     ("pacingFix", "Pacing fixes"),
     ("sfx", "SFX proposals"),
+    ("multiFormat", "Multi-format generation"),
+    ("alternativeEdit", "Alternative edits"),
     ("duplicateSpeech", "Duplicate speech (never auto)"),
     ("fillerReview", "Filler words (never auto)"),
     ("speechDeletion", "Speech deletion (never auto)"),
@@ -78,6 +80,7 @@ impl Default for Draft {
 pub struct State {
     pub inbox: Option<Value>,
     pub inspector: Option<Value>,
+    pub assets: Option<Value>,
     pub accepted: HashSet<String>,
     pub status: String,
     pub draft: Draft,
@@ -112,6 +115,7 @@ fn load_draft(app: &mut FilmcraftApp) {
     app.ui.ai_studio.draft_epoch = Some(epoch);
     app.ui.ai_studio.inbox = None;
     app.ui.ai_studio.inspector = None;
+    app.ui.ai_studio.assets = None;
     app.ui.ai_studio.accepted.clear();
 }
 
@@ -134,6 +138,10 @@ fn refresh(app: &mut FilmcraftApp) {
         Ok(inspector) => app.ui.ai_studio.inspector = Some(inspector),
         Err(e) => app.ui.ai_studio.status = e.to_string(),
     }
+    match app.session.execute("assets.list", json!({})) {
+        Ok(assets) => app.ui.ai_studio.assets = Some(assets),
+        Err(e) => app.ui.ai_studio.status = e.to_string(),
+    }
 }
 
 fn line(ui: &mut egui::Ui, text: String) {
@@ -151,13 +159,14 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) {
     load_draft(app);
     let inbox = app.ui.ai_studio.inbox.clone();
     let inspector = app.ui.ai_studio.inspector.clone();
+    let assets = app.ui.ai_studio.assets.clone();
     let mut child = super::padded_body(ui, rect);
     Stack::new().fill().scroll(Scroll::vertical()).show(&mut child, |ui, _| {
         Stack::new().fill_width().gap(Gap::Section).pad(Pad::None).show(ui, |ui, _| {
             heading(ui, "AI Studio");
             muted(
                 ui,
-                tl!("One inbox over the director, Shorts, pacing, SFX, silence, filler and duplicate engines. Assisted mode applies nothing without your accept; deleting spoken words is never auto-applied; no music ever (SFX/ambience only).")
+                tl!("One inbox over the director, Shorts, pacing, SFX, silence, filler, duplicate, multi-format and alternative-edit engines. Assisted mode applies nothing without your accept; deleting spoken words is never auto-applied; no music ever (SFX/ambience only).")
                     .into(),
             );
             if Button::new(tl!("Refresh proposals and inspector"))
@@ -393,6 +402,54 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) {
                         ),
                     );
                     muted(ui, tl!("Read-only aggregation of the existing engines; confidence is an uncalibrated proxy, never 100%.").into());
+                }
+            }
+
+            // ---- asset manager (§20, read-only)
+            heading(ui, "Media assets");
+            match &assets {
+                None => muted(ui, tl!("Refresh to inventory project media: usage, unused, missing, duplicates and provenance.").into()),
+                Some(assets) => {
+                    let summary = &assets["summary"];
+                    line(
+                        ui,
+                        format!(
+                            "{} asset(s) · {} unused · {} missing · {} offline · {} duplicate group(s) · {} music-flagged",
+                            summary["total"].as_u64().unwrap_or(0),
+                            summary["unused"].as_u64().unwrap_or(0),
+                            summary["missing"].as_u64().unwrap_or(0),
+                            summary["offline"].as_u64().unwrap_or(0),
+                            summary["duplicateGroups"].as_u64().unwrap_or(0),
+                            summary["musicFlagged"].as_u64().unwrap_or(0),
+                        ),
+                    );
+                    for a in assets["assets"].as_array().map(|x| x.iter()).into_iter().flatten() {
+                        let flags = format!(
+                            "{}{}{}{}",
+                            if a["unused"] == json!(true) { " · unused" } else { "" },
+                            if a["status"] == json!("missing") || a["status"] == json!("unreadable") { " · ⚠ missing" } else { "" },
+                            if a["duplicateOf"].is_number() { " · duplicate" } else { "" },
+                            if a["musicGuard"] == json!(true) { " · ⚠ music guard" } else { "" },
+                        );
+                        if !flags.is_empty() {
+                            muted(
+                                ui,
+                                format!(
+                                    "[{}] {} — {} clip(s){} · {}",
+                                    a["type"].as_str().unwrap_or_default(),
+                                    a["name"].as_str().unwrap_or_default(),
+                                    a["clipCount"].as_u64().unwrap_or(0),
+                                    flags,
+                                    a["provenance"].as_str().unwrap_or_default(),
+                                ),
+                            );
+                        }
+                    }
+                    muted(
+                        ui,
+                        tl!("Provenance is stated, never invented: user-provided media has no recorded licence. Missing media relinks via Link Media. Full inventory: File ▸ Media Asset Manager… or the assets.list command.")
+                            .into(),
+                    );
                 }
             }
 

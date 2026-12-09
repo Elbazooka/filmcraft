@@ -32,7 +32,7 @@ use crate::commands::{CommandSpec, always, bad, bool_p, f64_p, has_seq, str_p, u
 use crate::{EngineError, Result, Session};
 
 const MAX_CONFIDENCE: f64 = 0.97;
-const SOURCES: &[&str] = &["director", "shorts", "pacing", "sfx", "silence", "duplicates", "fillers"];
+const SOURCES: &[&str] = &["director", "shorts", "pacing", "sfx", "silence", "duplicates", "fillers", "formats", "variants"];
 
 type Run = fn(&mut Session, &Value) -> Result<Value>;
 type Enabled = fn(&Session) -> std::result::Result<(), String>;
@@ -46,7 +46,7 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
         spec(
             "ai.proposals.list",
             "AI Proposal Inbox",
-            r#"{"sources":["director|shorts|pacing|sfx|silence|duplicates|fillers"]?,"shortsTargetSeconds":15..60=45,"sfxIntensity":"subtle|standard|intense"?,"directorTypes":[str]?}"#,
+            r#"{"sources":["director|shorts|pacing|sfx|silence|duplicates|fillers|formats|variants"]?,"shortsTargetSeconds":15..60=45,"sfxIntensity":"subtle|standard|intense"?,"directorTypes":[str]?}"#,
             has_seq,
             list_cmd,
             false,
@@ -164,12 +164,12 @@ fn parse_options(s: &Session, p: &Value, cmd: &str) -> Result<Options> {
 // -------------------------------------------------------------------------------------------- music guard
 
 #[derive(Clone, Debug)]
-struct MusicViolation {
-    clip: ClipId,
-    item: u64,
-    track_id: u64,
-    track_name: String,
-    clip_name: String,
+pub(crate) struct MusicViolation {
+    pub(crate) clip: ClipId,
+    pub(crate) item: u64,
+    pub(crate) track_id: u64,
+    pub(crate) track_name: String,
+    pub(crate) clip_name: String,
     start: Tick,
     end: Tick,
     severity: &'static str,
@@ -178,7 +178,7 @@ struct MusicViolation {
 }
 
 impl MusicViolation {
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({
             "clip": self.clip.0,
             "item": self.item,
@@ -201,14 +201,14 @@ fn name_tokens(name: &str) -> Vec<String> {
     name.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()).map(|t| t.to_lowercase()).collect()
 }
 
-fn looks_like_music_name(name: &str) -> bool {
+pub(crate) fn looks_like_music_name(name: &str) -> bool {
     const TOKENS: &[&str] = &["music", "soundtrack", "score", "bgm", "song", "songs", "موسيقى", "أغنية", "اغنية", "أغاني", "اغاني", "لحن", "ألحان", "الحان"];
     name_tokens(name).iter().any(|t| TOKENS.contains(&t.as_str()))
 }
 
 /// Every audio clip in the active sequence that the no-music guard flags.
 /// Heuristics only: Essential Sound type, track name, clip name, item name.
-fn music_violations(s: &Session) -> Vec<MusicViolation> {
+pub(crate) fn music_violations(s: &Session) -> Vec<MusicViolation> {
     let Some(q) = s.active_sequence() else { return Vec::new() };
     let mut out = Vec::new();
     for track in &q.audio_tracks {
@@ -747,6 +747,76 @@ fn aggregate(s: &mut Session, p: &Value, cmd: &str) -> Result<Aggregate> {
                 }
                 Err(e) => warnings.push(json!({"source": "fillers", "warning": e.to_string()})),
             },
+            "formats" => match s.execute("formats.propose", json!({"dryRun": true})) {
+                Ok(r) => {
+                    for f in r["formats"].as_array().cloned().unwrap_or_default() {
+                        proposals.push(Proposal {
+                            id: format!("formats:{}", f["format"].as_str().unwrap_or_default()),
+                            source: "formats",
+                            kind: "multiFormat".into(),
+                            operation: "multiFormat",
+                            start: tick_of(&f, "startTicks"),
+                            end: tick_of(&f, "endTicks"),
+                            evidence: format!(
+                                "{} — {}×{} independent sequence ({} presenter clip(s) face-tracked, {} caption track(s) in the safe zone)",
+                                f["label"].as_str().unwrap_or_default(),
+                                f["width"].as_u64().unwrap_or(0),
+                                f["height"].as_u64().unwrap_or(0),
+                                f["presenterClips"].as_u64().unwrap_or(0),
+                                f["captionTracks"].as_u64().unwrap_or(0),
+                            ),
+                            confidence: cap_confidence(f["confidence"].as_f64().unwrap_or(0.0)),
+                            reasons: str_list(&f["reasons"]),
+                            payload_command: "formats.propose",
+                            confirm: json!({"format": f["format"]}),
+                            risk: "medium",
+                            touches_clips: Vec::new(),
+                            editable: json!([]),
+                            detail: f.clone(),
+                            ripple_group: None,
+                            // Copies the whole sequence: excluded while the
+                            // no-music guard flags any source clip (§32).
+                            sequence_wide: true,
+                            guard_ranges: Vec::new(),
+                        });
+                    }
+                }
+                Err(e) => warnings.push(json!({"source": "formats", "warning": e.to_string()})),
+            },
+            "variants" => match s.execute("variants.propose", json!({"dryRun": true})) {
+                Ok(r) => {
+                    for v in r["variants"].as_array().cloned().unwrap_or_default() {
+                        if v["available"] != json!(true) {
+                            continue; // unavailable variants are not proposals
+                        }
+                        proposals.push(Proposal {
+                            id: format!("variants:{}", v["id"].as_str().unwrap_or_default()),
+                            source: "variants",
+                            kind: v["id"].as_str().unwrap_or_default().to_string(),
+                            operation: "alternativeEdit",
+                            start: tick_of(&v, "startTicks"),
+                            end: tick_of(&v, "endTicks"),
+                            evidence: v["evidence"].as_str().unwrap_or_default().to_string(),
+                            confidence: cap_confidence(v["confidence"].as_f64().unwrap_or(0.0)),
+                            reasons: str_list(&v["reasons"]),
+                            payload_command: "variants.propose",
+                            confirm: json!({"id": v["id"]}),
+                            risk: match v["risk"].as_str() {
+                                Some("high") => "high",
+                                Some("low") => "low",
+                                _ => "medium",
+                            },
+                            touches_clips: Vec::new(),
+                            editable: json!([]),
+                            detail: v.clone(),
+                            ripple_group: None,
+                            sequence_wide: true,
+                            guard_ranges: Vec::new(),
+                        });
+                    }
+                }
+                Err(e) => warnings.push(json!({"source": "variants", "warning": e.to_string()})),
+            },
             _ => {}
         }
     }
@@ -852,6 +922,20 @@ fn apply_selected(s: &mut Session, agg: &Aggregate, accept: &[Value], cmd: &str)
         let mut results: Vec<Value> = Vec::new();
         let by_source = |source: &str| chosen.iter().filter(|(x, _)| x.source == source).collect::<Vec<_>>();
 
+        // Formats and variants copy the active source sequence, so they run
+        // before Shorts generation changes the active sequence.
+        let formats = by_source("formats");
+        if !formats.is_empty() {
+            let confirm: Vec<Value> = formats.iter().map(|(prop, _)| prop.confirm.clone()).collect();
+            let r = s.execute("formats.propose", json!({"confirm": confirm}))?;
+            results.push(json!({"source": "formats", "result": r}));
+        }
+        let variants = by_source("variants");
+        if !variants.is_empty() {
+            let confirm: Vec<Value> = variants.iter().map(|(prop, _)| prop.confirm.clone()).collect();
+            let r = s.execute("variants.propose", json!({"confirm": confirm}))?;
+            results.push(json!({"source": "variants", "result": r}));
+        }
         let shorts = by_source("shorts");
         if !shorts.is_empty() {
             let confirm: Vec<Value> = shorts

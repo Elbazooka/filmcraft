@@ -59,6 +59,7 @@ pub mod proxies;
 pub mod raw_settings;
 pub mod relink;
 pub mod remix;
+pub mod repurpose;
 pub mod scene_detect;
 pub mod scopes;
 pub mod script_commands;
