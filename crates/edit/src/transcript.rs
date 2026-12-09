@@ -285,8 +285,9 @@ pub struct FillerHit {
 /// Match key for filler matching ONLY (never rewrites transcript/caption text): lower-case,
 /// edge punctuation trimmed, Arabic diacritics (U+064B–U+0652, U+0670) and tatweel stripped,
 /// آ/أ/إ folded to ا, ى to ي, ة to ه — so يعني/يعنى, كده/كدة, آه/اه match one entry. This
-/// folding merges distinct words (على/علي), so it must not leak into search or duplicate
-/// detection without separate review.
+/// folding merges distinct words (على/علي), so it must not leak into search; duplicate
+/// detection ([`find_duplicates`]) uses it only to propose candidates that still need
+/// acoustic verification and human acceptance.
 pub fn filler_match_key(s: &str) -> String {
     filmcraft_project::transcript::normalize_word(s)
         .chars()
@@ -361,6 +362,196 @@ pub fn filler_ranges(words: &[SeqWord], hits: &[std::ops::Range<usize>], rate: F
         }
     }
     out
+}
+
+/// Options for [`find_duplicates`] (spec §4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DuplicateOptions {
+    /// Second occurrence must start within this long after the first starts.
+    pub window: Tick,
+    /// Shortest repeated phrase, in words. A single word only counts when immediately repeated
+    /// (stutter), whatever this is set to.
+    pub min_words: usize,
+}
+
+impl Default for DuplicateOptions {
+    fn default() -> Self {
+        Self { window: Tick(30 * TICKS_PER_SECOND), min_words: 2 }
+    }
+}
+
+/// What shape a repeated-speech candidate has (spec §4 types 1–3, 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DuplicateKind {
+    /// One word said twice in a row (stutter).
+    RepeatedWord,
+    /// A phrase started, abandoned and restarted: the repeat follows immediately and the
+    /// second occurrence continues past where the first stopped.
+    FalseStart,
+    /// A whole phrase/sentence repeated immediately.
+    RepeatedPhrase,
+    /// The same phrase again later, with other speech between.
+    NonConsecutive,
+}
+
+impl DuplicateKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            DuplicateKind::RepeatedWord => "repeatedWord",
+            DuplicateKind::FalseStart => "falseStart",
+            DuplicateKind::RepeatedPhrase => "repeatedPhrase",
+            DuplicateKind::NonConsecutive => "nonConsecutive",
+        }
+    }
+}
+
+/// One repeated-speech candidate from the text + context layers (spec §4). This alone NEVER
+/// authorises a cut: the engine must still verify acoustically that both occurrences are real
+/// speech, and a person must accept the candidate. Scores are review aids in `0.0..=1.0`,
+/// never 1.0.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DuplicateCandidate {
+    pub first: std::ops::Range<usize>,
+    pub second: std::ops::Range<usize>,
+    pub kind: DuplicateKind,
+    pub text_score: f32,
+    pub context_score: f32,
+    /// Context suggests the repeat may be deliberate (emphasis, question–answer, list,
+    /// parallel structure, another speaker echoing): flagged, scored down, never auto-eligible.
+    pub possibly_intentional: bool,
+    pub reasons: Vec<String>,
+}
+
+fn sentence_end(text: &str) -> bool {
+    text.trim_end().ends_with(['.', '?', '!', '؟', '…'])
+}
+
+/// Repeated-speech candidates in the sequence transcript: maximal repeated word sequences
+/// (Arabic-aware match keys, see [`filler_match_key`]) whose second occurrence starts within
+/// `opts.window` of the first. Overlapping candidates keep only the longest. This is the
+/// text + context verification of spec §4; acoustic verification and the accept/reject
+/// decision happen in the engine command, so nothing here deletes anything.
+pub fn find_duplicates(words: &[SeqWord], opts: DuplicateOptions) -> Vec<DuplicateCandidate> {
+    let keys: Vec<String> = words.iter().map(|w| filler_match_key(&w.text)).collect();
+    let n = words.len();
+    let min_words = opts.min_words.max(1);
+    let mut found: Vec<DuplicateCandidate> = Vec::new();
+    for i in 0..n {
+        if keys[i].is_empty() {
+            continue;
+        }
+        for j in (i + 1)..n {
+            if words[j].start - words[i].start > opts.window {
+                break;
+            }
+            if keys[j] != keys[i] {
+                continue;
+            }
+            // Maximal match, never overlapping the second occurrence.
+            let cap = (j - i).min(n - j);
+            let mut len = 0;
+            while len < cap && !keys[i + len].is_empty() && keys[i + len] == keys[j + len] {
+                len += 1;
+            }
+            if len < min_words && !(len == 1 && j == i + 1) {
+                continue;
+            }
+            // Not maximal on the left: part of a longer repeat starting earlier.
+            if i > 0 && j > 0 && keys[i - 1] == keys[j - 1] && !keys[i - 1].is_empty() {
+                continue;
+            }
+            let first = i..i + len;
+            let second = j..j + len;
+            let adjacent = j == i + len;
+            let gap = words[j].start - words[i + len - 1].end;
+            let continues = j + len < n && (i + len >= n || keys[i + len] != keys[j + len]);
+            let kind = if len == 1 {
+                DuplicateKind::RepeatedWord
+            } else if !adjacent {
+                DuplicateKind::NonConsecutive
+            } else if continues && !sentence_end(&words[i + len - 1].text) {
+                DuplicateKind::FalseStart
+            } else {
+                DuplicateKind::RepeatedPhrase
+            };
+            // Context layer: rule-based and explainable (no LLM). Deliberate repeats must
+            // survive: flag and score down rather than proposing a confident cut.
+            let mut reasons: Vec<String> = Vec::new();
+            let mut context: f32 = if adjacent { 0.88 } else { 0.55 };
+            let mut intentional = false;
+            if adjacent {
+                reasons.push("the repeat follows immediately, like a restart".into());
+                if gap > Tick(TICKS_PER_SECOND * 3 / 2) {
+                    context -= 0.25;
+                    intentional = true;
+                    reasons.push("a long pause separates the occurrences, as in deliberate emphasis".into());
+                }
+            } else {
+                reasons.push("the phrase recurs later with other speech between".into());
+            }
+            let between = &words[i + len..j];
+            if between.iter().any(|w| w.text.contains(['؟', '?'])) || words[i + len - 1].text.contains(['؟', '?']) {
+                context -= 0.35;
+                intentional = true;
+                reasons.push("a question is involved; the repeat may be a question–answer echo".into());
+            }
+            if words[i + len - 1].text.contains('!') || words[j + len - 1].text.contains('!') {
+                context -= 0.3;
+                intentional = true;
+                reasons.push("exclamation suggests emphasis, not a mistake".into());
+            }
+            if !adjacent && between.iter().any(|w| sentence_end(&w.text)) {
+                context -= 0.2;
+                intentional = true;
+                reasons.push("a sentence boundary separates the occurrences; parallel structure is possible".into());
+            }
+            if between.iter().any(|w| w.text.contains(['،', ','])) {
+                context -= 0.15;
+                intentional = true;
+                reasons.push("list punctuation between the occurrences; the repeat may be a list item".into());
+            }
+            let speakers: Vec<&Option<String>> = words[first.clone()].iter().chain(&words[second.clone()]).map(|w| &w.speaker).collect();
+            if speakers.iter().any(|s| *s != speakers[0]) {
+                context -= 0.4;
+                intentional = true;
+                reasons.push("the occurrences are not all the same speaker".into());
+            }
+            let uncertain = words[first.clone()].iter().chain(&words[second.clone()]).any(SeqWord::is_uncertain);
+            let mut text_score = (0.55 + 0.1 * len as f32).min(0.95);
+            if uncertain {
+                text_score -= 0.25;
+                context -= 0.15;
+                reasons.push("an uncertain transcript word is involved; the match may be a recognition error".into());
+            }
+            reasons.push(format!("{len} word(s) match after Arabic-aware normalisation"));
+            found.push(DuplicateCandidate {
+                first,
+                second,
+                kind,
+                text_score: text_score.clamp(0.05, 0.97),
+                context_score: context.clamp(0.05, 0.97),
+                possibly_intentional: intentional,
+                reasons,
+            });
+        }
+    }
+    // Longest, most confident first; drop candidates overlapping a kept one's ranges so a
+    // sentence repeat is not also reported as every phrase inside it.
+    found.sort_by(|a, b| {
+        b.first.len().cmp(&a.first.len()).then_with(|| (b.text_score + b.context_score).partial_cmp(&(a.text_score + a.context_score)).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    let mut kept: Vec<DuplicateCandidate> = Vec::new();
+    for c in found {
+        let overlaps = |r: &std::ops::Range<usize>, k: &DuplicateCandidate| {
+            (r.start < k.first.end && k.first.start < r.end) || (r.start < k.second.end && k.second.start < r.end)
+        };
+        if kept.iter().any(|k| overlaps(&c.first, k) || overlaps(&c.second, k)) {
+            continue;
+        }
+        kept.push(c);
+    }
+    kept.sort_by_key(|c| c.first.start);
+    kept
 }
 
 /// Sort and merge ranges (overlapping or touching).

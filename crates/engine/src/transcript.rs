@@ -800,6 +800,211 @@ fn remove_fillers(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(result)
 }
 
+/// Acoustic profile of one occurrence of a repeated phrase, decoded from the source media
+/// (never a proxy decision: `Session::source` is what the monitors play).
+struct OccurrenceAudio {
+    rms_db: f32,
+    speech_fraction: f32,
+    seconds: f64,
+    /// 10 ms frame levels in dBFS, for envelope comparison.
+    envelope: Vec<f32>,
+}
+
+fn occurrence_audio(s: &Session, words: &[SeqWord], range: &std::ops::Range<usize>) -> Option<OccurrenceAudio> {
+    let q = s.active_sequence()?;
+    let first = words.get(range.start)?;
+    let last = words.get(range.end - 1)?;
+    if words[range.clone()].iter().any(|w| w.clip != first.clip || w.item != first.item) {
+        return None;
+    }
+    let (_, it) = q.find_item(first.clip)?;
+    if it.reverse || it.speed <= 0.0 {
+        return None;
+    }
+    let to_media = |t: Tick| it.source_in + Tick(((t - it.start).0 as f64 * it.speed).round() as i64);
+    let (a, b) = (to_media(first.start), to_media(last.end));
+    if b <= a {
+        return None;
+    }
+    let src = s.source(first.item)?;
+    if !src.info().has_audio() {
+        return None;
+    }
+    let sr = 16_000i64;
+    let start = a.to_units_floor(sr).max(0);
+    let len = (b.to_units_floor(sr) - start).max(0) as usize;
+    if len == 0 {
+        return None;
+    }
+    let buf = src.audio(start, len, sr as u32).ok()?;
+    // Loudest channel, so speech on one channel of a multichannel recording is not diluted.
+    let channel = buf.channels.iter().max_by(|x, y| {
+        let rms = |c: &Vec<f32>| c.iter().map(|v| v * v).sum::<f32>();
+        rms(x).partial_cmp(&rms(y)).unwrap_or(std::cmp::Ordering::Equal)
+    })?;
+    if channel.is_empty() || channel.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    let frame = 160usize; // 10 ms at 16 kHz
+    let envelope: Vec<f32> = channel
+        .chunks(frame)
+        .map(|c| {
+            let rms = (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt();
+            (20.0 * rms.max(1e-6).log10()).clamp(-120.0, 0.0)
+        })
+        .collect();
+    let speech_fraction = envelope.iter().filter(|db| **db > -45.0).count() as f32 / envelope.len().max(1) as f32;
+    let rms = (channel.iter().map(|v| v * v).sum::<f32>() / channel.len() as f32).sqrt();
+    Some(OccurrenceAudio {
+        rms_db: (20.0 * rms.max(1e-6).log10()).clamp(-120.0, 0.0),
+        speech_fraction,
+        seconds: channel.len() as f64 / sr as f64,
+        envelope,
+    })
+}
+
+/// Envelope similarity in `0.0..=1.0`: both level contours binned to 32 means, Pearson
+/// correlation mapped from [-1, 1]. A flat contour carries no shape information (0.5).
+fn envelope_similarity(a: &[f32], b: &[f32]) -> f32 {
+    let bins = |e: &[f32]| -> Vec<f32> {
+        (0..32)
+            .map(|i| {
+                let (lo, hi) = (i * e.len() / 32, ((i + 1) * e.len() / 32).max(i * e.len() / 32 + 1).min(e.len().max(1)));
+                let slice = &e[lo.min(e.len())..hi.min(e.len())];
+                if slice.is_empty() { -120.0 } else { slice.iter().sum::<f32>() / slice.len() as f32 }
+            })
+            .collect()
+    };
+    let (x, y) = (bins(a), bins(b));
+    let (mx, my) = (x.iter().sum::<f32>() / 32.0, y.iter().sum::<f32>() / 32.0);
+    let (mut cov, mut vx, mut vy) = (0.0f32, 0.0f32, 0.0f32);
+    for i in 0..32 {
+        cov += (x[i] - mx) * (y[i] - my);
+        vx += (x[i] - mx).powi(2);
+        vy += (y[i] - my).powi(2);
+    }
+    if vx <= f32::EPSILON || vy <= f32::EPSILON {
+        return 0.5;
+    }
+    ((cov / (vx.sqrt() * vy.sqrt())) * 0.5 + 0.5).clamp(0.0, 1.0)
+}
+
+/// Find repeated speech, verified Audio + Text + Context (spec §4). Preview by default:
+/// nothing is ever removed on text similarity alone. Applying needs an explicit
+/// `confirm: [{firstFrom, firstTo, secondFrom, secondTo, keep: "first"|"second"}]` per
+/// accepted candidate (default keep the second, complete occurrence); a candidate whose
+/// audio could not be verified additionally needs `force: true` on its confirm entry —
+/// the human override after seeing the stated reason. Removal ripples like filler removal
+/// (captions follow), one undo step.
+fn find_duplicates(s: &mut Session, p: &Value) -> Result<Value> {
+    let words = sequence_words(s);
+    let opts = tx::DuplicateOptions {
+        window: Tick::from_seconds_f64(f64_p(p, "windowSeconds").unwrap_or(30.0).clamp(1.0, 600.0)),
+        min_words: u64_p(p, "minWords").map(|n| (n as usize).clamp(1, 20)).unwrap_or(2),
+    };
+    let candidates = tx::find_duplicates(&words, opts);
+    struct Checked {
+        c: tx::DuplicateCandidate,
+        audio_verified: bool,
+        audio_score: f32,
+        audio_reason: String,
+        confidence: f32,
+        auto_eligible: bool,
+    }
+    let checked: Vec<Checked> = candidates
+        .into_iter()
+        .map(|c| {
+            let (a, b) = (occurrence_audio(s, &words, &c.first), occurrence_audio(s, &words, &c.second));
+            let (audio_verified, audio_score, audio_reason) = match (&a, &b) {
+                (Some(x), Some(y)) => {
+                    let speech = x.speech_fraction >= 0.3 && y.speech_fraction >= 0.3;
+                    let level = (x.rms_db - y.rms_db).abs() <= 14.0;
+                    let ratio = if x.seconds > 0.0 && y.seconds > 0.0 { (x.seconds / y.seconds).max(y.seconds / x.seconds) } else { f64::INFINITY };
+                    let duration = ratio <= 2.0;
+                    let sim = envelope_similarity(&x.envelope, &y.envelope);
+                    let score = (0.45 * x.speech_fraction.min(y.speech_fraction)
+                        + 0.25 * (1.0 - ((x.rms_db - y.rms_db).abs() / 28.0).min(1.0))
+                        + 0.3 * sim)
+                        .clamp(0.05, 0.97);
+                    let reason = if !speech {
+                        format!(
+                            "speech energy is missing in an occurrence (speech fraction {:.0}% / {:.0}%); the transcript may not match the audio",
+                            x.speech_fraction * 100.0,
+                            y.speech_fraction * 100.0
+                        )
+                    } else if !level {
+                        format!("occurrence levels differ by {:.1} dB", (x.rms_db - y.rms_db).abs())
+                    } else if !duration {
+                        format!("occurrence durations differ by {ratio:.1}x")
+                    } else {
+                        format!("both occurrences carry speech at comparable level; envelope similarity {:.0}%", sim * 100.0)
+                    };
+                    (speech && level && duration, score, reason)
+                }
+                _ => (false, 0.0, "source audio could not be decoded for both occurrences; acoustic verification unavailable".to_string()),
+            };
+            let mut confidence = 0.4 * c.text_score + 0.3 * c.context_score + 0.3 * audio_score;
+            if c.possibly_intentional {
+                confidence = confidence.min(0.6);
+            }
+            if !audio_verified {
+                confidence = confidence.min(0.55);
+            }
+            let confidence = confidence.clamp(0.05, 0.97);
+            let auto_eligible = audio_verified && !c.possibly_intentional && confidence >= 0.72;
+            Checked { c, audio_verified, audio_score, audio_reason, confidence, auto_eligible }
+        })
+        .collect();
+    let text_of = |r: &std::ops::Range<usize>| words[r.clone()].iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+    let cand_json: Vec<Value> = checked
+        .iter()
+        .map(|k| {
+            json!({
+                "first": {"from": k.c.first.start, "to": k.c.first.end - 1, "start": words[k.c.first.start].start.0, "end": words[k.c.first.end - 1].end.0, "text": text_of(&k.c.first)},
+                "second": {"from": k.c.second.start, "to": k.c.second.end - 1, "start": words[k.c.second.start].start.0, "end": words[k.c.second.end - 1].end.0, "text": text_of(&k.c.second)},
+                "kind": k.c.kind.name(),
+                "confidence": k.confidence,
+                "autoEligible": k.auto_eligible,
+                "possiblyIntentional": k.c.possibly_intentional,
+                "verification": {
+                    "text": {"score": k.c.text_score},
+                    "audio": {"verified": k.audio_verified, "score": k.audio_score, "reason": k.audio_reason},
+                    "context": {"score": k.c.context_score, "possiblyIntentional": k.c.possibly_intentional},
+                },
+                "reasons": k.c.reasons,
+            })
+        })
+        .collect();
+    let confirm: Vec<Value> = p.get("confirm").and_then(Value::as_array).cloned().unwrap_or_default();
+    if bool_p(p, "dryRun").unwrap_or(confirm.is_empty()) {
+        return Ok(json!({"dryRun": true, "candidates": cand_json, "removed": 0}));
+    }
+    let mut remove: Vec<std::ops::Range<usize>> = Vec::new();
+    for entry in &confirm {
+        let get = |k: &str| entry.get(k).and_then(Value::as_u64).map(|n| n as usize);
+        let (Some(ff), Some(ft), Some(sf), Some(st)) = (get("firstFrom"), get("firstTo"), get("secondFrom"), get("secondTo")) else {
+            return Err(bad("transcript.findDuplicates", "each `confirm` entry needs firstFrom/firstTo/secondFrom/secondTo (word indices from a preview)"));
+        };
+        let Some(k) = checked.iter().find(|k| k.c.first == (ff..ft + 1) && k.c.second == (sf..st + 1)) else {
+            return Err(bad("transcript.findDuplicates", format!("confirmed candidate {ff}..{ft} / {sf}..{st} is not a current duplicate candidate; preview again")));
+        };
+        if !k.audio_verified && !entry.get("force").and_then(Value::as_bool).unwrap_or(false) {
+            return Err(bad(
+                "transcript.findDuplicates",
+                format!("candidate \"{}\" is not acoustically verified ({}); it is never removed on text alone — pass force:true to override after review", text_of(&k.c.first), k.audio_reason),
+            ));
+        }
+        remove.push(if entry.get("keep").and_then(Value::as_str) == Some("first") { k.c.second.clone() } else { k.c.first.clone() });
+    }
+    let ranges = tx::filler_ranges(&words, &remove, s.sequence_rate());
+    let mut result = remove_ranges(s, "Remove Repeated Speech", ranges)?;
+    if let Some(o) = result.as_object_mut() {
+        o.insert("candidates".into(), json!(cand_json));
+        o.insert("accepted".into(), json!(confirm.len()));
+    }
+    Ok(result)
+}
+
 /// Language of the sequence transcript: majority language (by word count) of the transcripts the
 /// words came from, else the Settings default. Caption tracks created from Arabic words must say
 /// `ar`, not export as English.
@@ -941,6 +1146,15 @@ pub fn commands() -> Vec<CommandSpec> {
             r#"{"fillers":[str]?,"dryRun":bool?,"includeReview":bool?,"confirm":[{"from":word,"to":word}]?}"#,
             has_transcript,
             remove_fillers,
+            true,
+        ),
+        spec(
+            "transcript.findDuplicates",
+            "Find Repeated Speech…",
+            &["Sequence", "Transcript"],
+            r#"{"windowSeconds":f?,"minWords":n?,"dryRun":bool?,"confirm":[{"firstFrom":word,"firstTo":word,"secondFrom":word,"secondTo":word,"keep":"first|second"?,"force":bool?}]?}"#,
+            has_transcript,
+            find_duplicates,
             true,
         ),
         spec(

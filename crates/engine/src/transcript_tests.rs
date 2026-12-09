@@ -261,3 +261,59 @@ fn arabic_fillers_preview_then_apply_keeps_review_words() {
     assert_eq!(r["removed"], 5, "{r}");
     assert_eq!(r["reviewKept"], 0);
 }
+
+#[test]
+fn find_duplicates_preview_then_confirmed_removal_and_undo() {
+    let (mut s, item, _) = session();
+    let sin = s.active_sequence().unwrap().audio_tracks[0].items[0].source_in;
+    let sec = |x: f64| sin + Tick::from_seconds_f64(x);
+    let mut t = Transcript { language: "ar".into(), ..Default::default() };
+    for (text, a, b) in
+        [("رحنا", 0.2, 0.5), ("السوق", 0.6, 0.9), ("رحنا", 1.0, 1.3), ("السوق", 1.4, 1.7), ("واشترينا", 1.8, 2.2), ("خضار", 2.3, 2.7)]
+    {
+        t.words.push(Word::new(text, sec(a), sec(b)));
+    }
+    t.normalize();
+    s.execute("transcript.set", json!({"item": item.0, "transcript": serde_json::to_value(&t).unwrap()})).unwrap();
+    let before = s.active_sequence().unwrap().duration();
+
+    // Preview (the default): candidate with Audio+Text+Context verification, nothing cut.
+    let r = s.execute("transcript.findDuplicates", json!({})).unwrap();
+    assert_eq!(r["dryRun"], true, "{r}");
+    assert_eq!(r["removed"], 0);
+    let cands = r["candidates"].as_array().unwrap();
+    assert_eq!(cands.len(), 1, "{r}");
+    let c = &cands[0];
+    assert_eq!(c["kind"], "falseStart", "{c}");
+    assert_eq!((c["first"]["from"].as_u64(), c["second"]["from"].as_u64()), (Some(0), Some(2)));
+    assert!(c["confidence"].as_f64().unwrap() < 1.0, "never 100%: {c}");
+    assert!(c["verification"]["text"]["score"].is_number());
+    assert!(c["verification"]["audio"]["reason"].is_string());
+    assert!(c["verification"]["context"]["score"].is_number());
+    assert_eq!(s.active_sequence().unwrap().duration(), before, "preview changes nothing");
+    assert_eq!(words(&mut s).len(), 6);
+
+    // A candidate that is not acoustically verified is never removed on text alone.
+    let entry = json!({"firstFrom": 0, "firstTo": 1, "secondFrom": 2, "secondTo": 3});
+    if c["verification"]["audio"]["verified"] != true {
+        assert_eq!(c["autoEligible"], false, "unverified audio demotes the candidate: {c}");
+        assert!(s.execute("transcript.findDuplicates", json!({"confirm": [entry.clone()]})).is_err(), "needs force after review");
+        assert_eq!(words(&mut s).len(), 6, "refusal changes nothing");
+    }
+    // Unknown candidates are refused, not guessed.
+    assert!(s
+        .execute("transcript.findDuplicates", json!({"confirm": [{"firstFrom": 0, "firstTo": 0, "secondFrom": 2, "secondTo": 2, "force": true}]}))
+        .is_err());
+
+    // Explicit acceptance (force = the human override if audio was unverifiable) removes the
+    // first, abandoned occurrence and keeps the complete second one; one undo restores.
+    let mut accepted = entry.clone();
+    accepted["force"] = json!(true);
+    let r = s.execute("transcript.findDuplicates", json!({"confirm": [accepted]})).unwrap();
+    assert_eq!(r["accepted"], 1, "{r}");
+    assert_eq!(words(&mut s), ["رحنا", "السوق", "واشترينا", "خضار"]);
+    s.active_sequence().unwrap().check().unwrap();
+    s.execute("edit.undo", json!({})).unwrap();
+    assert_eq!(words(&mut s).len(), 6, "one undo step");
+    assert_eq!(s.active_sequence().unwrap().duration(), before);
+}

@@ -28,6 +28,7 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "sequence.simplify" => (tl!("Simplify Sequence"), "simplify", tl!("Simplify")),
         "sequence.transcribe" => (tl!("Transcribe Sequence"), "transcribe", tl!("Transcribe")),
         "transcript.removeFillers" => (tl!("Remove Filler Words"), "removeFillers", tl!("Remove Fillers")),
+        "transcript.findDuplicates" => (tl!("Find Repeated Speech"), "findDuplicates", tl!("Remove Accepted")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -53,6 +54,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "sequence.simplify" => "sequence.simplify",
         "sequence.transcribe" => "sequence.transcribe",
         "transcript.removeFillers" => "transcript.removeFillers",
+        "transcript.findDuplicates" => "transcript.findDuplicates",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -173,6 +175,17 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
         ),
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
         "transcript.removeFillers" => (json!({"preview":true,"includeReview":false}), Value::Null),
+        "transcript.findDuplicates" => {
+            // Candidates are computed up front so each gets its own Accept checkbox
+            // (never pre-checked: spec §4 accept/reject per candidate).
+            let info = s.execute("transcript.findDuplicates", json!({"dryRun": true})).unwrap_or_else(|_| json!({"candidates": []}));
+            let mut values = json!({"preview": true, "force": false});
+            for i in 0..info["candidates"].as_array().map_or(0, |c| c.len().min(20)) {
+                values[format!("accept.{i}")] = json!(false);
+                values[format!("keepFirst.{i}")] = json!(false);
+            }
+            (values, info)
+        }
         "sequence.simplify" => (
             json!({"name":s.state.active_sequence.and_then(|q| s.project.item(q)).map(|i| tlf!("{name} (Simplified)", name=i.name)).unwrap_or_default(),"removeDisabled":true,"removeEmptyTracks":true,"closeGaps":false,"moveClipsDown":false,"removeVideoEffects":false,"removeAudioEffects":false,"removeText":false,"keep":"both"}),
             Value::Null,
@@ -408,6 +421,38 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
             })
             .full_width(),
         ],
+        "transcript.findDuplicates" => {
+            let mut rows = vec![
+                check("preview", tl!("Preview only (don't cut yet)")),
+                Param::custom("dupNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Every candidate is verified against the audio, the text and the context, and nothing is removed on text similarity alone. Tick Accept only for repeats you reviewed; the later, complete occurrence is kept unless you tick Keep first."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ];
+            let cands = info["candidates"].as_array().cloned().unwrap_or_default();
+            if cands.is_empty() {
+                rows.push(Param::content_line("none", tl!("No repeated speech found.")));
+            }
+            for (i, c) in cands.iter().take(20).enumerate() {
+                let pct = (c["confidence"].as_f64().unwrap_or(0.0) * 100.0).round();
+                let flags = format!(
+                    "{}{}",
+                    if c["possiblyIntentional"] == true { ", possibly intentional" } else { "" },
+                    if c["verification"]["audio"]["verified"] == true { "" } else { ", audio not verified" }
+                );
+                rows.push(check(
+                    &format!("accept.{i}"),
+                    &format!("Accept #{}: \u{201c}{}\u{201d} ({pct}%{flags})", i + 1, c["first"]["text"].as_str().unwrap_or_default()),
+                ));
+                rows.push(check(&format!("keepFirst.{i}"), &format!("Keep first occurrence of #{} instead", i + 1)));
+            }
+            rows.push(check("force", tl!("Remove accepted even if audio could not be verified (I reviewed them)")));
+            rows
+        }
         "sequence.simplify" => vec![
             text("name", tl!("Sequence Name")),
             Param::section(tl!("Remove")),
@@ -554,6 +599,60 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
             result["removed"].as_u64().unwrap_or(0),
             result["reviewKept"].as_u64().unwrap_or(0)
         );
+        return Ok(None);
+    }
+    if command == "transcript.findDuplicates" {
+        // Preview first (spec §4): list candidates with confidence and verification flags
+        // without cutting. Applying sends only the ticked candidates as explicit confirms;
+        // unticked candidates are rejected and stay.
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        let found = app.session.execute(command, json!({"dryRun": true})).map_err(|e| e.to_string())?;
+        let cands = found["candidates"].as_array().cloned().unwrap_or_default();
+        if cands.is_empty() {
+            return Ok(Some(tl!("No repeated speech found.").into()));
+        }
+        if preview {
+            let list: Vec<String> = cands
+                .iter()
+                .take(8)
+                .enumerate()
+                .map(|(i, c)| {
+                    format!(
+                        "#{} \u{201c}{}\u{201d} {}%{}{}",
+                        i + 1,
+                        c["first"]["text"].as_str().unwrap_or_default(),
+                        (c["confidence"].as_f64().unwrap_or(0.0) * 100.0).round(),
+                        if c["possiblyIntentional"] == true { " possibly-intentional" } else { "" },
+                        if c["verification"]["audio"]["verified"] == true { "" } else { " audio-unverified" }
+                    )
+                })
+                .collect();
+            return Ok(Some(format!(
+                "{} candidate(s): {}. Tick Accept for the ones to remove, uncheck Preview, and click Remove Accepted.",
+                cands.len(),
+                list.join("; ")
+            )));
+        }
+        let force = p["force"].as_bool().unwrap_or(false);
+        let confirm: Vec<Value> = cands
+            .iter()
+            .take(20)
+            .enumerate()
+            .filter(|(i, _)| p[format!("accept.{i}")].as_bool().unwrap_or(false))
+            .map(|(i, c)| {
+                json!({
+                    "firstFrom": c["first"]["from"], "firstTo": c["first"]["to"],
+                    "secondFrom": c["second"]["from"], "secondTo": c["second"]["to"],
+                    "keep": if p[format!("keepFirst.{i}")].as_bool().unwrap_or(false) { "first" } else { "second" },
+                    "force": force,
+                })
+            })
+            .collect();
+        if confirm.is_empty() {
+            return Ok(Some(tl!("No candidate accepted; nothing removed.").into()));
+        }
+        let result = app.session.execute(command, json!({"confirm": confirm})).map_err(|e| e.to_string())?;
+        app.ui.status = format!("Removed {} repeated passage(s).", result["accepted"].as_u64().unwrap_or(0));
         return Ok(None);
     }
     let result = app.session.execute(command, p).map_err(|e| e.to_string())?;

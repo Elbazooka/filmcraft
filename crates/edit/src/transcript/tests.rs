@@ -524,3 +524,81 @@ fn uncertain_filler_hit_is_demoted_to_review() {
     assert_eq!(hits[0].tier, FillerTier::Review, "low-confidence hesitation must be reviewed");
     assert_eq!(hits[1].tier, FillerTier::Auto);
 }
+
+fn dup_words(list: &[&str]) -> Vec<SeqWord> {
+    seq_words(&list.iter().map(|t| (*t, 1.0)).collect::<Vec<_>>())
+}
+
+#[test]
+fn duplicate_exact_phrase_and_false_start() {
+    // Restart: the phrase is started, abandoned and said again in full.
+    let w = dup_words(&["رحنا", "السوق", "رحنا", "السوق", "واشترينا", "خضار"]);
+    let c = find_duplicates(&w, DuplicateOptions::default());
+    assert_eq!(c.len(), 1, "{c:?}");
+    assert_eq!((c[0].first.clone(), c[0].second.clone()), (0..2, 2..4));
+    assert_eq!(c[0].kind, DuplicateKind::FalseStart);
+    assert!(!c[0].possibly_intentional);
+    assert!(c[0].text_score > 0.5 && c[0].context_score > 0.5 && c[0].text_score < 1.0);
+
+    // Whole sentence repeated immediately.
+    let w = dup_words(&["البيت", "كان", "ضلمة.", "البيت", "كان", "ضلمة.", "وبعدين"]);
+    let c = find_duplicates(&w, DuplicateOptions::default());
+    assert_eq!(c.len(), 1, "{c:?}");
+    assert_eq!(c[0].kind, DuplicateKind::RepeatedPhrase);
+    assert_eq!(c[0].first.len(), 3);
+}
+
+#[test]
+fn duplicate_stuttered_word() {
+    let w = dup_words(&["أنا", "أنا", "كنت", "رايح"]);
+    let c = find_duplicates(&w, DuplicateOptions::default());
+    assert_eq!(c.len(), 1, "{c:?}");
+    assert_eq!(c[0].kind, DuplicateKind::RepeatedWord);
+    // The same word again later is ordinary speech, not a stutter.
+    let w = dup_words(&["أنا", "كنت", "هناك", "وأنا", "رجعت"]);
+    assert!(find_duplicates(&w, DuplicateOptions::default()).is_empty());
+}
+
+#[test]
+fn duplicate_rhetorical_repeat_is_flagged_intentional() {
+    // Emphasis with exclamation, and a question–answer echo: candidates may be listed for
+    // review but must be flagged possibly intentional and scored down (spec §4: never cut
+    // a deliberate repeat).
+    let w = dup_words(&["خد", "بالك!", "خد", "بالك!", "من", "الحتة", "دي"]);
+    let c = find_duplicates(&w, DuplicateOptions::default());
+    assert_eq!(c.len(), 1, "{c:?}");
+    assert!(c[0].possibly_intentional, "{c:?}");
+    assert!(c[0].context_score < 0.7);
+
+    let w = dup_words(&["رحت", "فين؟", "رحت", "فين؟", "سألته"]);
+    let c = find_duplicates(&w, DuplicateOptions::default());
+    assert!(c.iter().all(|x| x.possibly_intentional), "{c:?}");
+}
+
+#[test]
+fn duplicate_similar_but_different_does_not_match() {
+    // One shared word inside the window is not a repeated phrase.
+    let w = dup_words(&["رحنا", "السوق", "امبارح", "ورجعنا", "البيت", "بالليل"]);
+    assert!(find_duplicates(&w, DuplicateOptions::default()).is_empty());
+    // A parallel structure across a sentence boundary is flagged, not confident.
+    let w = dup_words(&["رحنا", "السوق", "امبارح.", "رحنا", "السوق", "النهارده", "كمان"]);
+    let c = find_duplicates(&w, DuplicateOptions::default());
+    assert!(c.iter().all(|x| x.possibly_intentional && x.kind == DuplicateKind::NonConsecutive), "{c:?}");
+}
+
+#[test]
+fn duplicate_arabic_orthographic_variants_match() {
+    // ى/ي and ة/ه variants of the same restart still match (matching only; text untouched).
+    let w = dup_words(&["يعنى", "الكدة", "يعني", "الكده", "تمام"]);
+    let c = find_duplicates(&w, DuplicateOptions::default());
+    assert_eq!(c.len(), 1, "{c:?}");
+    assert_eq!(w[0].text, "يعنى", "transcript text is never rewritten");
+}
+
+#[test]
+fn duplicate_window_limits_search() {
+    let w = dup_words(&["رحنا", "السوق", "وبعدين", "رحنا", "السوق"]);
+    let narrow = DuplicateOptions { window: s(2.0), min_words: 2 };
+    assert!(find_duplicates(&w, narrow).is_empty(), "second occurrence starts after the window");
+    assert_eq!(find_duplicates(&w, DuplicateOptions::default()).len(), 1);
+}
