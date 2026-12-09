@@ -251,6 +251,8 @@ pub(crate) const CLIP_MENU: &[&[(&str, &str)]] = &[
         ("Scene Edit Detection…", "clip.sceneEditDetection"),
         ("Remove Silence…", "clip.removeSilence"),
         ("Smart Reframe…", "clip.smartReframe"),
+        ("Camera Drift…", "clip.cameraDrift"),
+        ("Punch-In on Emphasis…", "clip.punchIn"),
     ],
     &[
         ("Frame Hold Options…", "clip.frameHoldOptions"),

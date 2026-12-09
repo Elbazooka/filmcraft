@@ -34,6 +34,7 @@ pub mod media_pool;
 mod media_queue;
 pub mod media_watch;
 pub mod mixer;
+pub mod motion_auto;
 pub mod multicam;
 pub mod narration;
 mod palette;

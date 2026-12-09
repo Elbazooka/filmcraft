@@ -25,6 +25,8 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "clip.sceneEditDetection" => (tl!("Scene Edit Detection"), "sceneDetect", tl!("Analyze")),
         "clip.removeSilence" => (tl!("Remove Silence"), "removeSilence", tl!("Remove Silence")),
         "clip.smartReframe" => (tl!("Smart Reframe"), "smartReframe", tl!("Smart Reframe")),
+        "clip.cameraDrift" => (tl!("Camera Drift"), "cameraDrift", tl!("Apply Drift")),
+        "clip.punchIn" => (tl!("Punch-In on Emphasis"), "punchIn", tl!("Apply Accepted")),
         "sequence.normalizeMixTrack" => (tl!("Normalize Mix Track"), "normalizeMix", tl!("OK")),
         "sequence.simplify" => (tl!("Simplify Sequence"), "simplify", tl!("Simplify")),
         "sequence.transcribe" => (tl!("Transcribe Sequence"), "transcribe", tl!("Transcribe")),
@@ -52,6 +54,8 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "clip.sceneEditDetection" => "clip.sceneEditDetection",
         "clip.removeSilence" => "clip.removeSilence",
         "clip.smartReframe" => "clip.smartReframe",
+        "clip.cameraDrift" => "clip.cameraDrift",
+        "clip.punchIn" => "clip.punchIn",
         "sequence.normalizeMixTrack" => "sequence.normalizeMixTrack",
         "sequence.simplify" => "sequence.simplify",
         "sequence.transcribe" => "sequence.transcribe",
@@ -176,6 +180,17 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             Value::Null,
         ),
         "clip.smartReframe" => (json!({"aspect":"9:16","subject":"auto","trackId":0,"motion":"calm","downloadModel":true,"preview":true}), Value::Null),
+        "clip.cameraDrift" => (json!({"preset":"auto","zoomPercent":8.0,"panPercent":60.0,"preview":true}), Value::Null),
+        "clip.punchIn" => {
+            // Proposals are computed up front so each gets its own Accept checkbox
+            // (never pre-checked: accept/reject per proposal, spec §26).
+            let info = s.execute("clip.punchIn", json!({"dryRun": true})).unwrap_or_else(|_| json!({"proposals": []}));
+            let mut values = json!({"preview": true, "zoomPercent": 12.0, "anchor": "center"});
+            for i in 0..info["proposals"].as_array().map_or(0, |c| c.len().min(20)) {
+                values[format!("accept.{i}")] = json!(false);
+            }
+            (values, info)
+        }
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
         "transcript.removeFillers" => (json!({"preview":true,"includeReview":false}), Value::Null),
         "transcript.findDuplicates" => {
@@ -440,6 +455,65 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
             })
             .full_width(),
         ],
+        "clip.cameraDrift" => vec![
+            choice(
+                "preset",
+                tl!("Camera move"),
+                &[
+                    ("auto", tl!("Auto (vary per clip)")),
+                    ("zoomIn", tl!("Slow zoom in")),
+                    ("zoomOut", tl!("Slow zoom out")),
+                    ("panLeft", tl!("Slow pan left")),
+                    ("panRight", tl!("Slow pan right")),
+                    ("panUp", tl!("Slow pan up")),
+                    ("panDown", tl!("Slow pan down")),
+                ],
+                true,
+            ),
+            Param::number("zoomPercent", tl!("Zoom amount"), 8.0, 1.0, 0).bounds(Some(0.0), Some(50.0)).unit(UnitKind::Percent),
+            Param::number("panPercent", tl!("Pan travel"), 60.0, 5.0, 0).bounds(Some(0.0), Some(100.0)).unit(UnitKind::Percent),
+            check("preview", tl!("Preview only (don't apply yet)")),
+            Param::custom("driftNote", "", |ui, _, _| {
+                Text::new(tl!(
+                    "A slow eased Ken Burns move across each selected clip, written as ordinary Motion keyframes (one undo step). The picture always covers the frame: a clip that does not fill the frame is raised to the fill scale, and Preview says so."
+                ))
+                .shade(Shade::Muted)
+                .show(ui)
+            })
+            .full_width(),
+        ],
+        "clip.punchIn" => {
+            let mut rows = vec![
+                Param::number("zoomPercent", tl!("Punch zoom"), 12.0, 1.0, 0).bounds(Some(1.0), Some(25.0)).unit(UnitKind::Percent),
+                choice("anchor", tl!("Keep"), &[("center", tl!("Frame centre")), ("upperThird", tl!("Face in upper third"))], true),
+                check("preview", tl!("Preview only (don't apply yet)")),
+                Param::custom("punchNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Brief emphasis zooms at numbers, questions, negations and marked moments from the transcript. Uncertain words are never emphasized, frequency is capped, and the scale always returns to baseline. Tick Accept only for proposals you reviewed."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ];
+            let props = info["proposals"].as_array().cloned().unwrap_or_default();
+            if props.is_empty() {
+                rows.push(Param::content_line("none", tl!("No emphasis proposals found (transcribe first).")));
+            }
+            for (i, p) in props.iter().take(20).enumerate() {
+                let pct = (p["confidence"].as_f64().unwrap_or(0.0) * 100.0).round();
+                rows.push(check(
+                    &format!("accept.{i}"),
+                    &format!(
+                        "Accept #{}: \u{201c}{}\u{201d} at {:.1}s ({pct}%)",
+                        i + 1,
+                        p["word"].as_str().unwrap_or_default(),
+                        p["time"].as_f64().unwrap_or(0.0)
+                    ),
+                ));
+            }
+            rows
+        }
         "sequence.normalizeMixTrack" => {
             vec![Param::number("db", tl!("Normalize Mix Track to"), 0.0, 1.0, 1).bounds(Some(-96.0), Some(24.0)).unit(UnitKind::Decibels)]
         }
@@ -648,6 +722,97 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
             )));
         }
         app.ui.status = tl!("Smart Reframe: analysing in the background (see Progress)").into();
+        return Ok(None);
+    }
+    if command == "clip.cameraDrift" {
+        // Preview first (§26 assisted mode): report each clip's move, confidence and
+        // warnings without changing anything; unchecking Preview applies (one undo step).
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        if let Some(m) = p.as_object_mut() {
+            m.remove("preview");
+            if preview {
+                m.insert("dryRun".into(), json!(true));
+            }
+        }
+        let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
+        if preview {
+            let clips = result["clips"].as_array().cloned().unwrap_or_default();
+            let list: Vec<String> = clips
+                .iter()
+                .map(|c| {
+                    format!(
+                        "\u{201c}{}\u{201d}: {} ({}%)",
+                        c["name"].as_str().unwrap_or_default(),
+                        c["preset"].as_str().unwrap_or_default(),
+                        (c["confidence"].as_f64().unwrap_or(0.0) * 100.0).round()
+                    )
+                })
+                .collect();
+            let warnings: Vec<String> = result["warnings"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(str::to_owned)).collect();
+            return Ok(Some(format!(
+                "{} clip(s): {}.{} Uncheck Preview and click Apply Drift to apply.",
+                clips.len(),
+                list.join("; "),
+                if warnings.is_empty() { String::new() } else { format!(" Warnings: {}.", warnings.join(" ")) }
+            )));
+        }
+        app.ui.status = tl!("Camera Drift applied (one undo step).").into();
+        return Ok(None);
+    }
+    if command == "clip.punchIn" {
+        // Preview first (§26): list emphasis proposals with confidence and reasons.
+        // Applying sends only the ticked proposals as explicit confirms.
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        let mut probe = json!({"dryRun": true});
+        for k in ["zoomPercent", "anchor"] {
+            if !p[k].is_null() {
+                probe[k] = p[k].clone();
+            }
+        }
+        let found = app.session.execute(command, probe).map_err(|e| e.to_string())?;
+        let props = found["proposals"].as_array().cloned().unwrap_or_default();
+        if props.is_empty() {
+            return Ok(Some(tl!("No emphasis proposals found.").into()));
+        }
+        if preview {
+            let list: Vec<String> = props
+                .iter()
+                .take(8)
+                .enumerate()
+                .map(|(i, pr)| {
+                    format!(
+                        "#{} \u{201c}{}\u{201d} at {:.1}s ({}%)",
+                        i + 1,
+                        pr["word"].as_str().unwrap_or_default(),
+                        pr["time"].as_f64().unwrap_or(0.0),
+                        (pr["confidence"].as_f64().unwrap_or(0.0) * 100.0).round()
+                    )
+                })
+                .collect();
+            return Ok(Some(format!(
+                "{} proposal(s): {}. Tick Accept for the ones to apply, uncheck Preview, and click Apply Accepted.",
+                props.len(),
+                list.join("; ")
+            )));
+        }
+        let confirm: Vec<Value> = props
+            .iter()
+            .take(20)
+            .enumerate()
+            .filter(|(i, _)| p[format!("accept.{i}")].as_bool().unwrap_or(false))
+            .map(|(_, pr)| json!({"clip": pr["clip"], "time": pr["time"]}))
+            .collect();
+        if confirm.is_empty() {
+            return Ok(Some(tl!("No proposal accepted; nothing applied.").into()));
+        }
+        let mut apply = json!({"confirm": confirm});
+        for k in ["zoomPercent", "anchor"] {
+            if !p[k].is_null() {
+                apply[k] = p[k].clone();
+            }
+        }
+        let result = app.session.execute(command, apply).map_err(|e| e.to_string())?;
+        app.ui.status = format!("Applied {} emphasis punch-in(s).", result["accepted"].as_u64().unwrap_or(0));
         return Ok(None);
     }
     if command == "transcript.removeFillers" {

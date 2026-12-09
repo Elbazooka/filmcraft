@@ -650,6 +650,23 @@ pub fn builtin_presets() -> Vec<EffectPreset> {
         effect("tint", &[("black", ParamValue::Color([0.08, 0.04, 0.02, 1.0])), ("white", ParamValue::Color([1.0, 0.93, 0.8, 1.0])), ("amount", f(35.0))]);
     let mut pip = effect("motion", &[("scale", f(35.0)), ("position", ParamValue::Vec2(Vec2::new(1530.0, 270.0)))]);
     pip.enabled = true;
+    // Camera moves (AI Video Editing Studio §13): ordinary Motion keyframes, eased. The
+    // timed, transcript-driven versions are Clip ▸ Camera Drift / Punch-In on Emphasis,
+    // which also compute the overscan so edges never show; these presets are the manual
+    // starting points (scale from a frame-filling clip).
+    let eased = |t: f64, v: ParamValue| {
+        let mut k = kf(t, v);
+        k.interp = filmcraft_project::Interpolation::AutoBezier;
+        k
+    };
+    let mut ken_burns_in = effect("motion", &[]);
+    animate(&mut ken_burns_in, "scale", vec![eased(0.0, f(100.0)), eased(10.0, f(108.0))]);
+    let mut ken_burns_out = effect("motion", &[]);
+    animate(&mut ken_burns_out, "scale", vec![eased(0.0, f(108.0)), eased(10.0, f(100.0))]);
+    let mut pan = effect("motion", &[("scale", f(112.0))]);
+    animate(&mut pan, "position", vec![eased(0.0, ParamValue::Vec2(Vec2::new(1020.0, 540.0))), eased(10.0, ParamValue::Vec2(Vec2::new(900.0, 540.0)))]);
+    let mut punch = effect("motion", &[]);
+    animate(&mut punch, "scale", vec![eased(0.0, f(100.0)), eased(0.3, f(112.0)), eased(1.2, f(112.0)), eased(1.55, f(100.0))]);
     vec![
         preset("Blur In", "Gaussian Blur from 60 to 0 over the first second", KeyframeMode::AnchorToIn, 10.0, vec![blur_in]),
         preset("Blur Out", "Gaussian Blur from 0 to 60 over the last second", KeyframeMode::AnchorToOut, 10.0, vec![blur_out]),
@@ -660,6 +677,16 @@ pub fn builtin_presets() -> Vec<EffectPreset> {
         preset("Spotlight", "Brightens inside a feathered circular mask", KeyframeMode::Scale, 10.0, vec![spotlight]),
         preset("Warm Tint", "Warm highlights, brown shadows", KeyframeMode::Scale, 10.0, vec![warm]),
         preset("PiP 35% Upper Right", "Picture-in-picture: 35 % scale in the upper right", KeyframeMode::Scale, 10.0, vec![pip]),
+        preset("Ken Burns In", "Slow eased zoom 100 → 108 % across the clip (Camera Drift computes overscan)", KeyframeMode::Scale, 10.0, vec![ken_burns_in]),
+        preset("Ken Burns Out", "Slow eased zoom 108 → 100 % across the clip (Camera Drift computes overscan)", KeyframeMode::Scale, 10.0, vec![ken_burns_out]),
+        preset("Slow Pan", "Slow eased pan at 112 % scale across the clip", KeyframeMode::Scale, 10.0, vec![pan]),
+        preset(
+            "Punch-In",
+            "Brief 100 → 112 → 100 % emphasis zoom at the clip start (Punch-In on Emphasis times it to words)",
+            KeyframeMode::AnchorToIn,
+            10.0,
+            vec![punch],
+        ),
     ]
 }
 

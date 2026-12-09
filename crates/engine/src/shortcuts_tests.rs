@@ -515,6 +515,8 @@ fn commands_that_open_dialogs_can_be_bound() {
         "clip.sceneEditDetection",
         "clip.removeSilence",
         "clip.smartReframe",
+        "clip.cameraDrift",
+        "clip.punchIn",
         "sequence.normalizeMixTrack",
         "sequence.simplify",
         "sequence.transcribe",
