@@ -52,6 +52,8 @@ pub(crate) struct ClipSpan {
     pub start: Tick,
     pub end: Tick,
     pub still: bool,
+    /// Animated Motion Position/Scale/Anchor already present (camera work exists).
+    pub motion: bool,
 }
 
 /// One director proposal: evidence + the exact command that accepting would run.
@@ -777,7 +779,7 @@ fn propose_quotes(words: &[SeqWord], sents: &[std::ops::Range<usize>], out: &mut
 fn propose_static(words: &[SeqWord], clips: &[ClipSpan], existing: &[Proposal], out: &mut Vec<Proposal>) {
     for clip in clips {
         let dur = secs(clip.end - clip.start);
-        if dur < 25.0 {
+        if dur < 25.0 || clip.motion {
             continue;
         }
         // Speech through most of the clip, and no other proposal breaking it up.
@@ -853,7 +855,7 @@ pub(crate) fn analyse(words: &[SeqWord], clips: &[ClipSpan], types: Option<&[Str
     out
 }
 
-fn clip_spans(s: &Session) -> Vec<ClipSpan> {
+pub(crate) fn clip_spans(s: &Session) -> Vec<ClipSpan> {
     let Some(q) = s.active_sequence() else { return Vec::new() };
     let mut out = Vec::new();
     for track in &q.video_tracks {
@@ -868,12 +870,15 @@ fn clip_spans(s: &Session) -> Vec<ClipSpan> {
             if media.info.video.is_none() {
                 continue;
             }
+            let motion = it.effect("motion");
+            let animated = |id: &str| motion.and_then(|m| m.param(id)).is_some_and(filmcraft_project::Param::is_animated);
             out.push(ClipSpan {
                 clip: it.id,
                 name: it.name.clone(),
                 start: it.start,
                 end: it.start + it.duration,
                 still: media.info.kind == MediaKind::Still,
+                motion: animated("position") || animated("scale") || animated("scale_width") || animated("anchor"),
             });
         }
     }

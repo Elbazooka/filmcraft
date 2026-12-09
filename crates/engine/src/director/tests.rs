@@ -94,7 +94,7 @@ fn uncertain_words_never_trigger_proposals() {
 
 #[test]
 fn punch_and_static_stretch_proposals() {
-    let clip = ClipSpan { clip: ClipId(7), name: "Presenter".into(), start: Tick::ZERO, end: Tick::from_seconds_f64(40.0), still: false };
+    let clip = ClipSpan { clip: ClipId(7), name: "Presenter".into(), start: Tick::ZERO, end: Tick::from_seconds_f64(40.0), still: false, motion: false };
     let mut ws = words("خد بالك من النقطة دي؟", 2.0);
     // Fill the rest of the clip with plain narration so it counts as a static stretch.
     for i in 0..60 {
@@ -108,7 +108,7 @@ fn punch_and_static_stretch_proposals() {
     let marker = find(&props, "brollMarker");
     assert_eq!(marker.command, "markers.add", "marker only, no imagery generated");
 
-    let still = ClipSpan { clip: ClipId(8), name: "Scene".into(), start: Tick::ZERO, end: Tick::from_seconds_f64(30.0), still: true };
+    let still = ClipSpan { clip: ClipId(8), name: "Scene".into(), start: Tick::ZERO, end: Tick::from_seconds_f64(30.0), still: true, motion: false };
     let props = analyse(&ws, &[still], None, 40);
     assert!(kinds(&props).contains(&"cameraDrift"), "long still gets drift: {:?}", kinds(&props));
 }

@@ -39,6 +39,7 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "graphics.map" => (tl!("Map"), "map", tl!("Add Map")),
         "director.propose" => (tl!("Director Proposals"), "director", tl!("Apply Accepted")),
         "shorts.propose" => (tl!("Shorts Generator"), "shorts", tl!("Generate Accepted")),
+        "pacing.analyze" => (tl!("Pacing & Retention"), "pacing", tl!("Apply Accepted Fixes")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -75,6 +76,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "graphics.map" => "graphics.map",
         "director.propose" => "director.propose",
         "shorts.propose" => "shorts.propose",
+        "pacing.analyze" => "pacing.analyze",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -270,6 +272,14 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             let info = s.execute("shorts.propose", json!({"dryRun": true, "targetSeconds": 45})).unwrap_or_else(|_| json!({"candidates": []}));
             let mut values = json!({"preview": true, "cleanup": false});
             for i in 0..info["candidates"].as_array().map_or(0, |c| c.len().min(20)) {
+                values[format!("accept.{i}")] = json!(false);
+            }
+            (values, info)
+        }
+        "pacing.analyze" => {
+            let info = s.execute("pacing.analyze", json!({"dryRun": true})).unwrap_or_else(|_| json!({"flags": []}));
+            let mut values = json!({"preview": true});
+            for i in 0..info["flags"].as_array().map_or(0, |c| c.len().min(20)) {
                 values[format!("accept.{i}")] = json!(false);
             }
             (values, info)
@@ -912,6 +922,50 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
             rows.push(check("cleanup", tl!("Also clean accepted Shorts (auto fillers + long pauses; review words kept)")));
             rows
         }
+        "pacing.analyze" => {
+            let scores = &info["summary"]["scores"];
+            let summary = format!(
+                "Pacing {:.0}/100 · Hook {:.0}/100 · Visual variety {:.0}/100 · {:.2} words/s · {} cuts/min · longest pause {:.1}s (heuristic scores over measured signals, not retention predictions)",
+                scores["pacing"].as_f64().unwrap_or(0.0),
+                scores["hook"].as_f64().unwrap_or(0.0),
+                scores["visualVariety"].as_f64().unwrap_or(0.0),
+                info["summary"]["avgWordsPerSecond"].as_f64().unwrap_or(0.0),
+                info["summary"]["cutsPerMinute"].as_f64().unwrap_or(0.0),
+                info["summary"]["longestPauseSeconds"].as_f64().unwrap_or(0.0),
+            );
+            let mut rows = vec![
+                check("preview", tl!("Preview only (don't apply yet)")),
+                Param::custom("pacingSummary", "", move |ui, _, _| Text::new(summary.clone()).shade(Shade::Muted).show(ui)).full_width(),
+                Param::custom("pacingNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Rule-based pacing analyzer (v1): measured word timings and clip spans only — no LLM, no retention prediction. Each flag cites its evidence and a suggested fix with its scope; nothing auto-applies. Tick Accept only for fixes you reviewed."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ];
+            let flags = info["flags"].as_array().cloned().unwrap_or_default();
+            if flags.is_empty() {
+                rows.push(Param::content_line("none", tl!("No pacing risks found (transcribe first).")));
+            }
+            for (i, f) in flags.iter().take(20).enumerate() {
+                let pct = (f["confidence"].as_f64().unwrap_or(0.0) * 100.0).round();
+                rows.push(check(
+                    &format!("accept.{i}"),
+                    &format!(
+                        "Accept #{} [{} · {}] at {:.1}s ({pct}%): {} → {}",
+                        i + 1,
+                        f["kind"].as_str().unwrap_or_default(),
+                        f["severity"].as_str().unwrap_or_default(),
+                        f["start"].as_f64().unwrap_or(0.0),
+                        f["evidence"].as_str().unwrap_or_default(),
+                        f["suggestedFix"]["description"].as_str().unwrap_or_default()
+                    ),
+                ));
+            }
+            rows
+        }
         "sequence.simplify" => vec![
             text("name", tl!("Sequence Name")),
             Param::section(tl!("Remove")),
@@ -1256,6 +1310,51 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
         }
         let result = app.session.execute(command, json!({"targetSeconds": 45, "confirm": confirm})).map_err(|e| e.to_string())?;
         app.ui.status = format!("Generated {} Short(s) as independent 9:16 sequences (one undo step).", result["generated"].as_u64().unwrap_or(0));
+        return Ok(None);
+    }
+    if command == "pacing.analyze" {
+        // Preview first (§26 assisted mode): summary scores + flags with evidence.
+        // Applying sends only the ticked flags as explicit confirms; the engine
+        // folds fixes into one grouped undo step and rolls back whole on failure.
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        let found = app.session.execute(command, json!({"dryRun": true})).map_err(|e| e.to_string())?;
+        let flags = found["flags"].as_array().cloned().unwrap_or_default();
+        if flags.is_empty() {
+            return Ok(Some(tl!("No pacing risks found.").into()));
+        }
+        if preview {
+            let list: Vec<String> = flags
+                .iter()
+                .take(8)
+                .enumerate()
+                .map(|(i, f)| {
+                    format!(
+                        "#{} [{}] at {:.1}s ({}%)",
+                        i + 1,
+                        f["kind"].as_str().unwrap_or_default(),
+                        f["start"].as_f64().unwrap_or(0.0),
+                        (f["confidence"].as_f64().unwrap_or(0.0) * 100.0).round()
+                    )
+                })
+                .collect();
+            return Ok(Some(format!(
+                "{} pacing flag(s): {}. Tick Accept for the fixes to apply, uncheck Preview, and click Apply Accepted Fixes.",
+                flags.len(),
+                list.join("; ")
+            )));
+        }
+        let confirm: Vec<Value> = flags
+            .iter()
+            .take(20)
+            .enumerate()
+            .filter(|(i, _)| p[format!("accept.{i}")].as_bool().unwrap_or(false))
+            .map(|(_, f)| json!({"id": f["id"]}))
+            .collect();
+        if confirm.is_empty() {
+            return Ok(Some(tl!("No fix accepted; nothing applied.").into()));
+        }
+        let result = app.session.execute(command, json!({"confirm": confirm})).map_err(|e| e.to_string())?;
+        app.ui.status = format!("Applied {} pacing fix(es) (one undo step).", result["applied"].as_u64().unwrap_or(0));
         return Ok(None);
     }
     if command == "transcript.removeFillers" {
