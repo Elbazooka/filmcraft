@@ -221,6 +221,7 @@ documented, versioned JSON (`filmcraft_project::gtemplate`):
 |---|---|
 | `format`, `version` | `"filmcraft.graphicsTemplate"`, `1` (newer versions are refused) |
 | `id`, `name`, `category`, `description`, `author`, `license`, `tags` | library information |
+| `rtl`, `safe_zones` | optional: designed for right-to-left text; platform safe zones respected (`16:9-title-safe`, `shorts`, `reels`, `tiktok`) |
 | `canvas`, `duration` | frame size it was designed for, default clip length (ticks) |
 | `layers` | the graphic's layers, exactly as in a project file, each with a `uid` |
 | `graphic` | roll / crawl and responsive time |
@@ -240,6 +241,13 @@ archives. Built-in templates are original designs made for FilmCraft in code (no
 template files): lower thirds (Slab, Rule, Ticker crawl), titles (Centered, Boxed), end credits
 (Roll) and callouts (Pointer, Tag), with the bundled Inter font. Thumbnails are rendered by the
 engine at runtime.
+
+The **Arabic RTL** category is a pack of original right-to-left designs (Noto Sans Arabic,
+gold-on-dark): lower third, episode and chapter titles, quote cards (dark/light — they ship an
+instruction placeholder and a source line, never pre-quoted text), a callout, an end screen,
+and 9:16 Shorts title + caption-safe lower third that keep clear of the action rail and caption
+zone. Entrance/exit choreography is ordinary keyframes protected by responsive intro/outro, so
+trimming a placed template keeps the animation intact.
 
 | Command | Menu | Params |
 |---|---|---|

@@ -44,7 +44,7 @@ use serde::{Deserialize, Serialize};
 use crate::effect::EffectInstance;
 use crate::graphic::{self, new_shape_layer, new_text_layer};
 use crate::graphic_design::{GraphicMeta, LayerExtra, Pin, PinTarget, Roll, RollMode};
-use crate::keyframe::{Param, ParamValue};
+use crate::keyframe::{Interpolation, Keyframe, Param, ParamValue};
 
 pub const TEMPLATE_FORMAT: &str = "filmcraft.graphicsTemplate";
 pub const TEMPLATE_VERSION: u32 = 1;
@@ -174,6 +174,15 @@ pub struct GraphicsTemplate {
     pub author: String,
     pub license: String,
     pub tags: Vec<String>,
+    /// Designed for right-to-left text (Arabic/Hebrew layout: text anchored to the right,
+    /// entrance motion from the right). Metadata for browsing/filtering; the layers
+    /// themselves carry the actual alignment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rtl: bool,
+    /// Platform safe zones the design respects (`"16:9-title-safe"`, `"shorts"`, `"reels"`,
+    /// `"tiktok"`): layers keep clear of those platforms' UI occlusion areas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub safe_zones: Vec<String>,
     /// Frame size the template was designed for.
     pub canvas: [u32; 2],
     /// Default clip duration.
@@ -198,6 +207,8 @@ impl Default for GraphicsTemplate {
             author: String::new(),
             license: String::new(),
             tags: Vec::new(),
+            rtl: false,
+            safe_zones: Vec::new(),
             canvas: [1920, 1080],
             duration: Tick(5 * TICKS_PER_SECOND),
             layers: Vec::new(),
@@ -722,6 +733,524 @@ pub fn builtin_templates() -> Vec<GraphicsTemplate> {
         t.graphic.roll = Roll { mode: RollMode::CrawlLeft, start_off_screen: true, end_off_screen: true, ..Default::default() };
         v.push(t);
     }
+    v.extend(arabic_templates());
+    v
+}
+
+// ------------------------------------------------------------------------------------------------
+// Arabic RTL template pack (spec §13): original FilmCraft designs, typographic/geometric only
+// (no depiction of people). Placeholder text is Arabic and meant to be replaced; the quote
+// cards ship an instruction placeholder, never fabricated scripture. Font: Noto Sans Arabic
+// (shipped by craft-fonts in release builds; the Font control lets the user switch family).
+// Entrance/exit choreography is ordinary keyframes + responsive intro/outro, so trimming a
+// placed clip keeps the animation intact and every keyframe stays manually editable.
+// ------------------------------------------------------------------------------------------------
+
+pub const ARABIC_FONT: &str = "Noto Sans Arabic";
+const AR_NAVY: u32 = 0x0b1220;
+const AR_GOLD: u32 = 0xd4af37;
+const AR_GOLD_LIGHT: u32 = 0xe8d9a8;
+const AR_CREAM: u32 = 0xf7f1de;
+const AR_INK: u32 = 0x1a1a2e;
+const AR_MUTED: u32 = 0xd8d2c0;
+
+/// Arabic text layer: `align` 1 = centre (position is the centre), 2 = right (position is the
+/// right edge — the RTL anchor). Tracking stays 0: letter-spacing would break Arabic joining.
+fn ar_text(uid: u64, name: &str, s: &str, pos: (f64, f64), size: f64, style: &str, align: u32, color: u32) -> EffectInstance {
+    let mut e = new_text_layer(s, Vec2::new(pos.0, pos.1), size);
+    set(&mut e, "name", ParamValue::Text(name.into()));
+    set(&mut e, "font", ParamValue::Text(ARABIC_FONT.into()));
+    set(&mut e, "font_style", ParamValue::Text(style.into()));
+    set(&mut e, "align", ParamValue::Choice(align));
+    set(&mut e, "fill_color", rgb(color));
+    e.layer = Some(Box::new(LayerExtra { uid, ..Default::default() }));
+    e
+}
+
+fn ar_shadow(e: &mut EffectInstance) {
+    set(e, "shadow", ParamValue::Bool(true));
+    set(e, "shadow_distance", ParamValue::Float(3.0));
+    set(e, "shadow_blur", ParamValue::Float(14.0));
+    set(e, "shadow_opacity", ParamValue::Float(65.0));
+}
+
+/// Replace a parameter with keyframes at `keys` (seconds, value, interpolation of the segment
+/// leaving the keyframe). The static value is the settled (second) keyframe's value.
+fn anim(e: &mut EffectInstance, param: &str, keys: &[(f64, ParamValue, Interpolation)]) {
+    let settled = keys.get(1).unwrap_or(&keys[0]).1.clone();
+    let mut p = Param::new(settled);
+    for (sec, v, interp) in keys {
+        let mut k = Keyframe::new(Tick((sec * TICKS_PER_SECOND as f64).round() as i64), v.clone());
+        k.interp = *interp;
+        p.keyframes.push(k);
+    }
+    e.params.insert(param.to_string(), p);
+}
+
+/// Fade in over the intro, hold at `peak`, fade out over the outro.
+fn fade(e: &mut EffectInstance, delay: f64, intro: f64, dur: f64, outro: f64, peak: f64) {
+    anim(
+        e,
+        "opacity",
+        &[
+            (delay, ParamValue::Float(0.0), Interpolation::EaseOut),
+            (delay + intro, ParamValue::Float(peak), Interpolation::Linear),
+            (dur - outro, ParamValue::Float(peak), Interpolation::EaseIn),
+            (dur, ParamValue::Float(0.0), Interpolation::Linear),
+        ],
+    );
+}
+
+/// Slide in from the right (RTL entrance) and back out to the right, around the layer's
+/// authored position. Pinned followers (slabs, accents) follow through their pins.
+fn slide_rtl(e: &mut EffectInstance, pos: (f64, f64), dx: f64, delay: f64, intro: f64, dur: f64, outro: f64) {
+    anim(
+        e,
+        "position",
+        &[
+            (delay, ParamValue::Vec2(Vec2::new(pos.0 + dx, pos.1)), Interpolation::EaseOut),
+            (delay + intro, ParamValue::Vec2(Vec2::new(pos.0, pos.1)), Interpolation::Linear),
+            (dur - outro, ParamValue::Vec2(Vec2::new(pos.0, pos.1)), Interpolation::EaseIn),
+            (dur, ParamValue::Vec2(Vec2::new(pos.0 + dx * 0.7, pos.1)), Interpolation::Linear),
+        ],
+    );
+}
+
+/// Rise gently into place (centred cards/titles).
+fn rise(e: &mut EffectInstance, pos: (f64, f64), dy: f64, delay: f64, intro: f64, dur: f64, outro: f64) {
+    anim(
+        e,
+        "position",
+        &[
+            (delay, ParamValue::Vec2(Vec2::new(pos.0, pos.1 + dy)), Interpolation::EaseOut),
+            (delay + intro, ParamValue::Vec2(Vec2::new(pos.0, pos.1)), Interpolation::Linear),
+            (dur - outro, ParamValue::Vec2(Vec2::new(pos.0, pos.1)), Interpolation::EaseIn),
+            (dur, ParamValue::Vec2(Vec2::new(pos.0, pos.1 + dy * 0.6)), Interpolation::Linear),
+        ],
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ar_builtin(
+    id: &str,
+    name: &str,
+    description: &str,
+    canvas: [u32; 2],
+    seconds: i64,
+    intro: f64,
+    outro: f64,
+    safe_zones: &[&str],
+    tags: &[&str],
+    layers: Vec<EffectInstance>,
+    controls: Vec<TemplateControl>,
+) -> GraphicsTemplate {
+    let duration = Tick(seconds * TICKS_PER_SECOND);
+    let mut t = GraphicsTemplate {
+        id: format!("builtin:{id}"),
+        name: name.into(),
+        category: "Arabic RTL".into(),
+        description: description.into(),
+        author: "FilmCraft contributors".into(),
+        license: "MIT OR Apache-2.0".into(),
+        tags: tags.iter().map(|s| s.to_string()).collect(),
+        rtl: true,
+        safe_zones: safe_zones.iter().map(|s| s.to_string()).collect(),
+        canvas,
+        duration,
+        layers,
+        controls,
+        ..Default::default()
+    };
+    // Responsive time: trimming the placed clip stretches the hold, not the choreography.
+    t.graphic.intro = Tick((intro * TICKS_PER_SECOND as f64).round() as i64);
+    t.graphic.outro = Tick((outro * TICKS_PER_SECOND as f64).round() as i64);
+    t.graphic.design_duration = duration;
+    t
+}
+
+/// The Arabic RTL pack: lower third, episode/chapter titles, quote cards (dark/light),
+/// callout, end screen, and 9:16 Shorts title + caption-safe lower third.
+pub fn arabic_templates() -> Vec<GraphicsTemplate> {
+    let mut v = Vec::new();
+    let (intro, outro) = (0.7, 0.5);
+
+    // Lower third RTL: name/role right-anchored, slab grows leftwards with the name,
+    // gold accent on the right (reading-start) side.
+    {
+        let dur = 6.0;
+        let mut slab = shape(1, "Slab", 0, (1450.0, 900.0), (640.0, 156.0), AR_NAVY);
+        set(&mut slab, "corner_radius", ParamValue::Float(18.0));
+        pin(&mut slab, 2, [true, false, true, false], [-52.0, 0.0, 44.0, 0.0]);
+        fade(&mut slab, 0.0, intro, dur, outro, 94.0);
+        let mut accent = shape(4, "Accent", 0, (1810.0, 900.0), (12.0, 156.0), AR_GOLD);
+        pin(&mut accent, 1, [false, false, true, false], [0.0, 0.0, 12.0, 0.0]);
+        fade(&mut accent, 0.0, intro, dur, outro, 100.0);
+        let mut name = ar_text(2, "Name", "الاسم هنا", (1760.0, 892.0), 60.0, "Bold", 2, AR_CREAM);
+        slide_rtl(&mut name, (1760.0, 892.0), 90.0, 0.0, intro, dur, outro);
+        fade(&mut name, 0.0, intro, dur, outro, 100.0);
+        let mut role = ar_text(3, "Role", "الصفة أو الوظيفة", (1760.0, 952.0), 36.0, "Medium", 2, AR_GOLD_LIGHT);
+        slide_rtl(&mut role, (1760.0, 952.0), 90.0, 0.15, intro, dur, outro);
+        fade(&mut role, 0.15, intro, dur, outro, 100.0);
+        v.push(ar_builtin(
+            "ar-lower-third",
+            "شريط سفلي – عربي RTL",
+            "Arabic RTL lower third: name and role right-anchored on a dark slab with a gold accent, sliding in from the right.",
+            [1920, 1080],
+            6,
+            intro,
+            outro,
+            &["16:9-title-safe"],
+            &["arabic", "rtl", "lower third", "شريط سفلي"],
+            vec![slab, accent, name, role],
+            vec![
+                ctl("name", "الاسم / Name", 2, "text"),
+                ctl("role", "الصفة / Role", 3, "text"),
+                ctl("slab_color", "لون الخلفية / Slab Color", 1, "fill_color"),
+                ctl("accent_color", "لون التمييز / Accent Color", 4, "fill_color"),
+                ctl("text_color", "لون الاسم / Name Color", 2, "fill_color"),
+                ctl("show_role", "إظهار الصفة / Show Role", 3, "enabled"),
+                ctl("font", "الخط / Font", 2, "font"),
+            ],
+        ));
+    }
+    // Episode title card: centred, slow scale settle, gold rule draws out.
+    {
+        let dur = 6.0;
+        let mut kicker = ar_text(1, "Kicker", "الحلقة الأولى", (960.0, 360.0), 40.0, "SemiBold", 1, AR_GOLD);
+        rise(&mut kicker, (960.0, 360.0), 26.0, 0.1, intro, dur, outro);
+        fade(&mut kicker, 0.1, intro, dur, outro, 100.0);
+        let mut title = ar_text(2, "Title", "عنوان الحلقة", (960.0, 540.0), 118.0, "Bold", 1, AR_CREAM);
+        ar_shadow(&mut title);
+        anim(
+            &mut title,
+            "scale",
+            &[
+                (0.0, ParamValue::Float(94.0), Interpolation::EaseOut),
+                (1.4, ParamValue::Float(100.0), Interpolation::Linear),
+                (dur - outro, ParamValue::Float(100.0), Interpolation::Linear),
+                (dur, ParamValue::Float(101.0), Interpolation::Linear),
+            ],
+        );
+        fade(&mut title, 0.0, intro, dur, outro, 100.0);
+        let mut rule = shape(3, "Rule", 0, (960.0, 612.0), (260.0, 5.0), AR_GOLD);
+        set(&mut rule, "uniform_scale", ParamValue::Bool(false));
+        anim(
+            &mut rule,
+            "scale_width",
+            &[
+                (0.45, ParamValue::Float(0.0), Interpolation::EaseOut),
+                (1.15, ParamValue::Float(100.0), Interpolation::Linear),
+                (dur - outro, ParamValue::Float(100.0), Interpolation::Linear),
+                (dur, ParamValue::Float(100.0), Interpolation::Linear),
+            ],
+        );
+        fade(&mut rule, 0.45, 0.4, dur, outro, 100.0);
+        let mut sub = ar_text(4, "Subtitle", "سطر تعريفي قصير عن الحلقة", (960.0, 692.0), 44.0, "Regular", 1, AR_MUTED);
+        rise(&mut sub, (960.0, 692.0), 26.0, 0.35, intro, dur, outro);
+        fade(&mut sub, 0.35, intro, dur, outro, 100.0);
+        v.push(ar_builtin(
+            "ar-episode-title",
+            "عنوان حلقة – عربي RTL",
+            "Arabic episode title card: centred title with a slow scale settle, gold rule and subtitle.",
+            [1920, 1080],
+            6,
+            intro,
+            outro,
+            &["16:9-title-safe"],
+            &["arabic", "rtl", "title", "عنوان حلقة"],
+            vec![rule, kicker, title, sub],
+            vec![
+                ctl("title", "العنوان / Title", 2, "text"),
+                ctl("kicker", "رقم الحلقة / Kicker", 1, "text"),
+                ctl("subtitle", "السطر التعريفي / Subtitle", 4, "text"),
+                slider("title_size", "حجم العنوان / Title Size", 2, "size", 48.0, 220.0),
+                ctl("title_color", "لون العنوان / Title Color", 2, "fill_color"),
+                ctl("accent", "لون التمييز / Accent Color", 3, "fill_color"),
+                ctl("font", "الخط / Font", 2, "font"),
+            ],
+        ));
+    }
+    // Chapter/section title: right-anchored stack sliding in from the right.
+    {
+        let dur = 5.0;
+        let mut label = ar_text(1, "Chapter", "الفصل الأول", (1760.0, 430.0), 44.0, "SemiBold", 2, AR_GOLD);
+        slide_rtl(&mut label, (1760.0, 430.0), 80.0, 0.0, intro, dur, outro);
+        fade(&mut label, 0.0, intro, dur, outro, 100.0);
+        let mut title = ar_text(2, "Title", "عنوان الفصل", (1760.0, 545.0), 96.0, "Bold", 2, AR_CREAM);
+        ar_shadow(&mut title);
+        slide_rtl(&mut title, (1760.0, 545.0), 80.0, 0.12, intro, dur, outro);
+        fade(&mut title, 0.12, intro, dur, outro, 100.0);
+        let mut rule = shape(3, "Rule", 0, (1590.0, 592.0), (340.0, 6.0), AR_GOLD);
+        pin(&mut rule, 2, [false, false, true, false], [0.0, 0.0, 0.0, 0.0]);
+        fade(&mut rule, 0.12, intro, dur, outro, 100.0);
+        let mut note = ar_text(4, "Note", "نبذة سريعة عن اللي جاي", (1760.0, 668.0), 38.0, "Regular", 2, AR_MUTED);
+        slide_rtl(&mut note, (1760.0, 668.0), 80.0, 0.24, intro, dur, outro);
+        fade(&mut note, 0.24, intro, dur, outro, 100.0);
+        v.push(ar_builtin(
+            "ar-chapter-title",
+            "عنوان فصل – عربي RTL",
+            "Arabic chapter/section title: right-anchored label, title and rule sliding in from the right.",
+            [1920, 1080],
+            5,
+            intro,
+            outro,
+            &["16:9-title-safe"],
+            &["arabic", "rtl", "chapter", "عنوان فصل"],
+            vec![rule, label, title, note],
+            vec![
+                ctl("title", "العنوان / Title", 2, "text"),
+                ctl("chapter", "رقم الفصل / Chapter", 1, "text"),
+                ctl("note", "النبذة / Note", 4, "text"),
+                ctl("title_color", "لون العنوان / Title Color", 2, "fill_color"),
+                ctl("accent", "لون التمييز / Accent Color", 3, "fill_color"),
+                ctl("font", "الخط / Font", 2, "font"),
+            ],
+        ));
+    }
+    // Quote cards (dark + light): dignified geometric card, placeholder only — the user fills
+    // the quote and its source from approved references; nothing ships pre-quoted.
+    for (id, name, card_color, text_color, source_color, peak) in [
+        ("ar-quote-dark", "بطاقة اقتباس داكنة – عربي RTL", AR_NAVY, AR_CREAM, AR_GOLD_LIGHT, 96.0),
+        ("ar-quote-light", "بطاقة اقتباس فاتحة – عربي RTL", AR_CREAM, AR_INK, 0x8a6d1f, 98.0),
+    ] {
+        let dur = 7.0;
+        let mut card = shape(1, "Card", 0, (960.0, 540.0), (1240.0, 560.0), card_color);
+        set(&mut card, "corner_radius", ParamValue::Float(28.0));
+        set(&mut card, "stroke", ParamValue::Bool(true));
+        set(&mut card, "stroke_color", rgb(AR_GOLD));
+        set(&mut card, "stroke_width", ParamValue::Float(3.0));
+        rise(&mut card, (960.0, 540.0), 30.0, 0.0, intro, dur, outro);
+        fade(&mut card, 0.0, intro, dur, outro, peak);
+        let mut diamond = shape(5, "Diamond", 2, (960.0, 260.0), (36.0, 36.0), AR_GOLD);
+        set(&mut diamond, "sides", ParamValue::Float(4.0));
+        anim(
+            &mut diamond,
+            "rotation",
+            &[
+                (0.0, ParamValue::Float(0.0), Interpolation::Linear),
+                (dur - outro, ParamValue::Float(45.0), Interpolation::Linear),
+                (dur, ParamValue::Float(52.0), Interpolation::Linear),
+            ],
+        );
+        fade(&mut diamond, 0.2, intro, dur, outro, 100.0);
+        let mut quote = ar_text(2, "Quote", "اكتب نص الاقتباس هنا\nمن مصدر موثوق ومعتمد", (960.0, 552.0), 56.0, "SemiBold", 1, text_color);
+        set(&mut quote, "box_width", ParamValue::Float(1040.0));
+        set(&mut quote, "leading", ParamValue::Float(18.0));
+        rise(&mut quote, (960.0, 552.0), 24.0, 0.2, intro, dur, outro);
+        fade(&mut quote, 0.2, intro, dur, outro, 100.0);
+        let mut source = ar_text(3, "Source", "المصدر: اكتب المرجع هنا — تحقّق قبل النشر", (960.0, 712.0), 34.0, "Medium", 1, source_color);
+        fade(&mut source, 0.45, intro, dur, outro, 100.0);
+        v.push(ar_builtin(
+            id,
+            name,
+            "Arabic quote card with a source line. Ships with an instruction placeholder only — fill the quote and its reference from approved sources and verify before publishing.",
+            [1920, 1080],
+            7,
+            intro,
+            outro,
+            &["16:9-title-safe"],
+            &["arabic", "rtl", "quote", "اقتباس"],
+            vec![card, diamond, quote, source],
+            vec![
+                ctl("quote", "نص الاقتباس / Quote", 2, "text"),
+                ctl("source", "المصدر / Source", 3, "text"),
+                slider("quote_size", "حجم الاقتباس / Quote Size", 2, "size", 28.0, 110.0),
+                ctl("card_color", "لون البطاقة / Card Color", 1, "fill_color"),
+                ctl("accent", "لون الإطار / Border Color", 1, "stroke_color"),
+                ctl("text_color", "لون النص / Text Color", 2, "fill_color"),
+                ctl("show_source", "إظهار المصدر / Show Source", 3, "enabled"),
+                ctl("font", "الخط / Font", 2, "font"),
+            ],
+        ));
+    }
+    // Callout: boxed Arabic label with a pointer dot that follows it.
+    {
+        let dur = 4.0;
+        let mut label = ar_text(1, "Label", "ملحوظة مهمة", (1420.0, 360.0), 46.0, "SemiBold", 2, 0xffffff);
+        set(&mut label, "background", ParamValue::Bool(true));
+        set(&mut label, "background_color", rgb(AR_NAVY));
+        set(&mut label, "background_opacity", ParamValue::Float(92.0));
+        set(&mut label, "background_size", ParamValue::Float(20.0));
+        set(&mut label, "background_radius", ParamValue::Float(10.0));
+        slide_rtl(&mut label, (1420.0, 360.0), 60.0, 0.0, 0.5, dur, outro);
+        fade(&mut label, 0.0, 0.5, dur, outro, 100.0);
+        let mut dot = shape(2, "Pointer", 1, (1300.0, 455.0), (34.0, 34.0), AR_GOLD);
+        set(&mut dot, "stroke", ParamValue::Bool(true));
+        set(&mut dot, "stroke_color", rgb(0xffffff));
+        set(&mut dot, "stroke_width", ParamValue::Float(5.0));
+        pin(&mut dot, 1, [true, true, false, false], [-80.0, 70.0, 0.0, 0.0]);
+        anim(
+            &mut dot,
+            "scale",
+            &[
+                (0.15, ParamValue::Float(0.0), Interpolation::EaseOut),
+                (0.55, ParamValue::Float(100.0), Interpolation::Linear),
+                (dur - outro, ParamValue::Float(100.0), Interpolation::Linear),
+                (dur, ParamValue::Float(100.0), Interpolation::Linear),
+            ],
+        );
+        fade(&mut dot, 0.15, 0.4, dur, outro, 100.0);
+        v.push(ar_builtin(
+            "ar-callout",
+            "تنبيه بمؤشر – عربي RTL",
+            "Arabic callout: a boxed right-anchored label with a gold pointer dot; move the label and the dot follows.",
+            [1920, 1080],
+            4,
+            0.6,
+            outro,
+            &["16:9-title-safe"],
+            &["arabic", "rtl", "callout", "تنبيه"],
+            vec![dot, label],
+            vec![
+                ctl("label", "النص / Label", 1, "text"),
+                ctl("box_color", "لون الخلفية / Box Color", 1, "background_color"),
+                ctl("pointer", "لون المؤشر / Pointer Color", 2, "fill_color"),
+                ctl("position", "المكان / Position", 1, "position"),
+            ],
+        ));
+    }
+    // End screen graphic: thanks + subscribe pill + next-episode box. (Clickable end-screen
+    // elements themselves are added in YouTube Studio; this is the visual layer under them.)
+    {
+        let dur = 8.0;
+        let mut heading = ar_text(1, "Heading", "شكرًا للمشاهدة", (960.0, 300.0), 84.0, "Bold", 1, AR_CREAM);
+        ar_shadow(&mut heading);
+        rise(&mut heading, (960.0, 300.0), 30.0, 0.0, intro, dur, outro);
+        fade(&mut heading, 0.0, intro, dur, outro, 100.0);
+        let mut sub = ar_text(2, "Subtitle", "لو عجبك الفيديو، اشترك وفعّل الجرس", (960.0, 392.0), 42.0, "Medium", 1, AR_GOLD_LIGHT);
+        fade(&mut sub, 0.25, intro, dur, outro, 100.0);
+        let mut next_box = shape(3, "Next Box", 0, (560.0, 690.0), (620.0, 350.0), AR_NAVY);
+        set(&mut next_box, "corner_radius", ParamValue::Float(20.0));
+        set(&mut next_box, "stroke", ParamValue::Bool(true));
+        set(&mut next_box, "stroke_color", rgb(AR_GOLD));
+        set(&mut next_box, "stroke_width", ParamValue::Float(3.0));
+        fade(&mut next_box, 0.35, intro, dur, outro, 55.0);
+        let mut next_label = ar_text(4, "Next Label", "الحلقة الجاية", (560.0, 672.0), 46.0, "SemiBold", 1, AR_GOLD);
+        fade(&mut next_label, 0.45, intro, dur, outro, 100.0);
+        let mut next_title = ar_text(5, "Next Title", "عنوان الحلقة التالية", (560.0, 742.0), 38.0, "Regular", 1, AR_MUTED);
+        fade(&mut next_title, 0.55, intro, dur, outro, 100.0);
+        let mut pill = shape(6, "Subscribe Pill", 0, (1400.0, 690.0), (420.0, 120.0), AR_GOLD);
+        set(&mut pill, "corner_radius", ParamValue::Float(60.0));
+        anim(
+            &mut pill,
+            "scale",
+            &[
+                (0.5, ParamValue::Float(88.0), Interpolation::EaseOut),
+                (1.1, ParamValue::Float(100.0), Interpolation::Linear),
+                (dur - outro, ParamValue::Float(100.0), Interpolation::Linear),
+                (dur, ParamValue::Float(100.0), Interpolation::Linear),
+            ],
+        );
+        fade(&mut pill, 0.5, 0.5, dur, outro, 100.0);
+        let mut pill_text = ar_text(7, "Subscribe", "اشترك الآن", (1400.0, 712.0), 48.0, "Bold", 1, AR_INK);
+        fade(&mut pill_text, 0.6, 0.5, dur, outro, 100.0);
+        v.push(ar_builtin(
+            "ar-end-screen",
+            "شاشة نهاية – عربي RTL",
+            "Arabic end-screen graphic: thanks heading, subscribe pill and a next-episode box. Clickable end-screen elements are added in YouTube Studio over this visual layer.",
+            [1920, 1080],
+            8,
+            intro,
+            outro,
+            &["16:9-title-safe"],
+            &["arabic", "rtl", "end screen", "شاشة نهاية"],
+            vec![next_box, pill, heading, sub, next_label, next_title, pill_text],
+            vec![
+                ctl("heading", "العنوان / Heading", 1, "text"),
+                ctl("subtitle", "السطر الفرعي / Subtitle", 2, "text"),
+                ctl("next_label", "عنوان الصندوق / Next Label", 4, "text"),
+                ctl("next_title", "الحلقة التالية / Next Title", 5, "text"),
+                ctl("subscribe", "نص الزر / Subscribe", 7, "text"),
+                ctl("pill_color", "لون الزر / Pill Color", 6, "fill_color"),
+                ctl("accent", "لون الإطار / Border Color", 3, "stroke_color"),
+                ctl("font", "الخط / Font", 1, "font"),
+            ],
+        ));
+    }
+    // Shorts 9:16 title: upper-third stack, clear of the bottom caption/UI zone and right rail.
+    {
+        let dur = 5.0;
+        let mut kicker = ar_text(1, "Kicker", "سلسلة جديدة", (540.0, 330.0), 42.0, "SemiBold", 1, AR_GOLD);
+        fade(&mut kicker, 0.1, intro, dur, outro, 100.0);
+        let mut title = ar_text(2, "Title", "عنوان الشورت", (540.0, 505.0), 104.0, "Bold", 1, AR_CREAM);
+        set(&mut title, "box_width", ParamValue::Float(880.0));
+        ar_shadow(&mut title);
+        anim(
+            &mut title,
+            "scale",
+            &[
+                (0.0, ParamValue::Float(92.0), Interpolation::EaseOut),
+                (0.9, ParamValue::Float(100.0), Interpolation::Linear),
+                (dur - outro, ParamValue::Float(100.0), Interpolation::Linear),
+                (dur, ParamValue::Float(101.0), Interpolation::Linear),
+            ],
+        );
+        fade(&mut title, 0.0, intro, dur, outro, 100.0);
+        let mut rule = shape(3, "Rule", 0, (540.0, 585.0), (220.0, 6.0), AR_GOLD);
+        fade(&mut rule, 0.35, 0.4, dur, outro, 100.0);
+        let mut sub = ar_text(4, "Subtitle", "سطر واحد يشد الانتباه", (540.0, 672.0), 44.0, "Regular", 1, AR_MUTED);
+        ar_shadow(&mut sub);
+        fade(&mut sub, 0.35, intro, dur, outro, 100.0);
+        v.push(ar_builtin(
+            "ar-shorts-title",
+            "عنوان شورتس 9:16 – عربي RTL",
+            "Arabic 9:16 Shorts/Reels title in the upper third, clear of the bottom caption zone and the right action rail.",
+            [1080, 1920],
+            5,
+            intro,
+            outro,
+            &["shorts", "reels", "tiktok"],
+            &["arabic", "rtl", "shorts", "9:16", "شورتس"],
+            vec![rule, kicker, title, sub],
+            vec![
+                ctl("title", "العنوان / Title", 2, "text"),
+                ctl("kicker", "السطر العلوي / Kicker", 1, "text"),
+                ctl("subtitle", "السطر الفرعي / Subtitle", 4, "text"),
+                slider("title_size", "حجم العنوان / Title Size", 2, "size", 48.0, 180.0),
+                ctl("title_color", "لون العنوان / Title Color", 2, "fill_color"),
+                ctl("accent", "لون التمييز / Accent Color", 3, "fill_color"),
+                ctl("font", "الخط / Font", 2, "font"),
+            ],
+        ));
+    }
+    // Shorts 9:16 lower third: right-anchored but ending left of the action rail, above the
+    // caption zone, so kinetic captions below it stay readable.
+    {
+        let dur = 5.0;
+        let mut slab = shape(1, "Slab", 0, (620.0, 1268.0), (560.0, 150.0), AR_NAVY);
+        set(&mut slab, "corner_radius", ParamValue::Float(16.0));
+        pin(&mut slab, 2, [true, false, true, false], [-44.0, 0.0, 36.0, 0.0]);
+        fade(&mut slab, 0.0, intro, dur, outro, 88.0);
+        let mut accent = shape(4, "Accent", 0, (922.0, 1268.0), (10.0, 150.0), AR_GOLD);
+        pin(&mut accent, 1, [false, false, true, false], [0.0, 0.0, 10.0, 0.0]);
+        fade(&mut accent, 0.0, intro, dur, outro, 100.0);
+        let mut name = ar_text(2, "Name", "الاسم هنا", (880.0, 1262.0), 56.0, "Bold", 2, AR_CREAM);
+        slide_rtl(&mut name, (880.0, 1262.0), 40.0, 0.0, intro, dur, outro);
+        fade(&mut name, 0.0, intro, dur, outro, 100.0);
+        let mut role = ar_text(3, "Role", "الصفة أو الوظيفة", (880.0, 1322.0), 36.0, "Medium", 2, AR_GOLD_LIGHT);
+        slide_rtl(&mut role, (880.0, 1322.0), 40.0, 0.12, intro, dur, outro);
+        fade(&mut role, 0.12, intro, dur, outro, 100.0);
+        v.push(ar_builtin(
+            "ar-shorts-lower-third",
+            "شريط سفلي شورتس 9:16 – عربي RTL",
+            "Arabic 9:16 lower third ending left of the Shorts action rail and above the caption zone, so captions below stay readable.",
+            [1080, 1920],
+            5,
+            intro,
+            outro,
+            &["shorts", "reels", "tiktok"],
+            &["arabic", "rtl", "shorts", "lower third", "9:16", "شريط سفلي"],
+            vec![slab, accent, name, role],
+            vec![
+                ctl("name", "الاسم / Name", 2, "text"),
+                ctl("role", "الصفة / Role", 3, "text"),
+                ctl("slab_color", "لون الخلفية / Slab Color", 1, "fill_color"),
+                ctl("accent_color", "لون التمييز / Accent Color", 4, "fill_color"),
+                ctl("show_role", "إظهار الصفة / Show Role", 3, "enabled"),
+                ctl("font", "الخط / Font", 2, "font"),
+            ],
+        ));
+    }
     v
 }
 
@@ -747,7 +1276,7 @@ mod tests {
         let mut ids: Vec<&str> = all.iter().map(|t| t.id.as_str()).collect();
         ids.dedup();
         assert_eq!(ids.len(), all.len());
-        for cat in ["Lower Thirds", "Titles", "End Credits", "Callouts"] {
+        for cat in ["Lower Thirds", "Titles", "End Credits", "Callouts", "Arabic RTL"] {
             assert!(all.iter().any(|t| t.category == cat), "{cat}");
         }
         for t in all {
@@ -755,6 +1284,73 @@ mod tests {
             let back = GraphicsTemplate::from_bytes(t.to_json().as_bytes()).unwrap();
             assert_eq!(back, t);
         }
+    }
+
+    #[test]
+    fn arabic_pack_is_rtl_arabic_and_editable() {
+        let pack = arabic_templates();
+        assert_eq!(pack.len(), 9);
+        let arabic = |s: &str| s.chars().any(|c| ('\u{0600}'..='\u{06ff}').contains(&c));
+        for t in &pack {
+            assert!(t.rtl, "{}", t.id);
+            assert_eq!(t.category, "Arabic RTL");
+            assert!(!t.safe_zones.is_empty(), "{}", t.id);
+            assert!(arabic(&t.name), "{}", t.id);
+            // responsive intro/outro protect the choreography when trimmed
+            assert!(t.graphic.has_responsive_time(), "{}", t.id);
+            assert_eq!(t.graphic.design_duration, t.duration);
+            // every text layer: Arabic placeholder, Arabic font, centre or right alignment,
+            // entrance keyframes, and an editable text control bound to it
+            for l in &t.layers {
+                if l.effect != graphic::TEXT_LAYER {
+                    continue;
+                }
+                let ParamValue::Text(text) = &l.params["text"].value else { panic!("{}: text param", t.id) };
+                assert!(arabic(text), "{}: placeholder {text:?}", t.id);
+                assert_eq!(l.params["font"].value, ParamValue::Text(ARABIC_FONT.into()), "{}", t.id);
+                assert!(matches!(l.params["align"].value, ParamValue::Choice(1) | ParamValue::Choice(2)), "{}: align", t.id);
+                assert!(!l.params["opacity"].keyframes.is_empty(), "{}: entrance fade", t.id);
+                let uid = layer_uid(l);
+                assert!(
+                    t.controls.iter().any(|c| c.layer == uid && c.param == "text" && c.kind == ControlKind::Text),
+                    "{}: editable text control for layer {uid}",
+                    t.id
+                );
+            }
+        }
+        // Shorts templates are authored vertical; the rest 16:9.
+        for t in &pack {
+            let vertical = t.id.contains("shorts");
+            assert_eq!(t.canvas, if vertical { [1080, 1920] } else { [1920, 1080] }, "{}", t.id);
+            if vertical {
+                assert!(t.safe_zones.iter().any(|z| z == "shorts"), "{}", t.id);
+            }
+        }
+        // Quote cards ship an instruction placeholder with a source line, never quoted text.
+        for id in ["builtin:ar-quote-dark", "builtin:ar-quote-light"] {
+            let t = pack.iter().find(|t| t.id == id).unwrap();
+            let texts: Vec<String> = t
+                .layers
+                .iter()
+                .filter_map(|l| match l.params.get("text").map(|p| &p.value) {
+                    Some(ParamValue::Text(s)) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect();
+            assert!(texts.iter().any(|s| s.contains("اكتب نص الاقتباس")), "{id}: {texts:?}");
+            assert!(texts.iter().any(|s| s.contains("المصدر")), "{id}: {texts:?}");
+        }
+        // Lower thirds anchor text to the right and slide in from the right.
+        let lt = pack.iter().find(|t| t.id == "builtin:ar-lower-third").unwrap();
+        let name = lt.layers.iter().find(|l| layer_uid(l) == 2).unwrap();
+        assert_eq!(name.params["align"].value, ParamValue::Choice(2));
+        let pos = &name.params["position"].keyframes;
+        let (ParamValue::Vec2(first), ParamValue::Vec2(settled)) = (&pos[0].value, &pos[1].value) else { panic!() };
+        assert!(first.x > settled.x, "entrance comes from the right");
+        // Instantiating on a vertical frame keeps the template link and scales layers.
+        let (layers, meta) = lt.instantiate((1080, 1920));
+        assert_eq!(meta.template.as_ref().unwrap().id, lt.id);
+        assert_eq!(layers.len(), lt.layers.len());
     }
 
     #[test]

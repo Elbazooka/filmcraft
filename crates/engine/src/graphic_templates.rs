@@ -159,7 +159,8 @@ fn entry_json(e: &LibraryEntry) -> Value {
     let t = &e.template;
     json!({
         "id": t.id, "name": t.name, "category": t.category, "description": t.description, "author": t.author,
-        "license": t.license, "tags": t.tags, "source": if e.path.is_some() { "user" } else { "builtin" }, "path": e.path,
+        "license": t.license, "tags": t.tags, "rtl": t.rtl, "safeZones": t.safe_zones,
+        "source": if e.path.is_some() { "user" } else { "builtin" }, "path": e.path,
         "canvas": t.canvas, "duration": t.duration.0, "seconds": t.duration.seconds(), "layers": t.layers.len(),
         "roll": t.graphic.roll.mode.label(), "controls": t.controls.iter().map(control_json).collect::<Vec<_>>(),
         "fonts": t.resources.fonts.iter().map(|f| json!({"family": f.family, "style": f.style, "license": f.license})).collect::<Vec<_>>(),

@@ -189,13 +189,49 @@ fn builtin_templates_apply_and_thumbnail() {
         let r = s.execute("graphics.template.apply", json!({"template": id})).unwrap();
         assert!(!texts(&s, clip_of(&r)).is_empty(), "{id}");
         let th = s.execute("graphics.template.thumbnail", json!({"template": id, "width": 160})).unwrap();
-        assert_eq!((th["width"].as_u64(), th["height"].as_u64()), (Some(160), Some(90)));
+        // thumbnails keep the template's aspect (the Arabic Shorts templates are 9:16)
+        let canvas = e["canvas"].as_array().unwrap();
+        let (cw, ch) = (canvas[0].as_f64().unwrap(), canvas[1].as_f64().unwrap());
+        assert_eq!((th["width"].as_u64(), th["height"].as_u64()), (Some(160), Some((160.0 * ch / cw).round() as u64)), "{id}");
         let png = filmcraft_project::gtemplate::base64_decode(th["pngBase64"].as_str().unwrap()).unwrap();
         assert!(png.starts_with(b"\x89PNG"));
         let (_, _, rgba) = super::thumbnail(&super::find_template(&s, id).unwrap().template, 160);
         assert!(rgba.chunks(4).filter(|p| p[3] > 128).count() > 50, "{id}: the thumbnail shows something");
         s.execute("playhead.set", json!({"seconds": 600 + 20 * s.history.undo.len()})).unwrap();
     }
+}
+
+#[test]
+fn arabic_rtl_templates_list_apply_and_undo_as_one_step() {
+    let mut s = demo("gt-arabic");
+    let list = s.execute("graphics.template.list", json!({"category": "Arabic RTL"})).unwrap();
+    let entries = list.as_array().unwrap();
+    assert_eq!(entries.len(), 9);
+    assert!(entries.iter().all(|e| e["rtl"] == json!(true) && !e["safeZones"].as_array().unwrap().is_empty()));
+    // apply the lower third with edited Arabic values; one undo removes the whole apply
+    let undo_before = s.history.undo.len();
+    let r = s
+        .execute("graphics.template.apply", json!({"template": "builtin:ar-lower-third", "values": {"name": "أحمد الشريف", "role": "مقدّم البرنامج"}}))
+        .unwrap();
+    let clip = clip_of(&r);
+    let placed = texts(&s, clip);
+    assert!(placed.iter().any(|t| t == "أحمد الشريف"), "{placed:?}");
+    assert!(placed.iter().any(|t| t == "مقدّم البرنامج"), "{placed:?}");
+    // placed layers keep RTL alignment and the Arabic font, and stay ordinary editable layers
+    let it = item(&s, clip);
+    let specs = item_layer_specs(&it, it.source_in + Tick::from_seconds_f64(2.0), canvas(&s));
+    let name_spec = specs
+        .iter()
+        .find_map(|(_, sp)| match &sp.content {
+            LayerContent::Text(t) if t.text == "أحمد الشريف" => Some(t),
+            _ => None,
+        })
+        .expect("name layer");
+    assert_eq!(name_spec.align, 2, "right-aligned");
+    assert_eq!(name_spec.font, "Noto Sans Arabic");
+    assert_eq!(s.history.undo.len(), undo_before + 1, "apply is one undo step");
+    s.execute("edit.undo", json!({})).unwrap();
+    assert!(s.active_sequence().unwrap().find_item(clip).is_none(), "one undo removes the template");
 }
 
 #[test]
