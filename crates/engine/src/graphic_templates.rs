@@ -317,7 +317,7 @@ fn set_controls(s: &mut Session, clip: ClipId, values: &serde_json::Map<String, 
                     props.insert("font_style".into(), st.clone());
                 }
             }
-            (ControlKind::Slider, Value::Number(x)) => {
+            (ControlKind::Slider | ControlKind::Number, Value::Number(x)) => {
                 let x = x.as_f64().unwrap_or(0.0).clamp(c.min.unwrap_or(f64::MIN), c.max.unwrap_or(f64::MAX));
                 props.insert(c.param.clone(), json!(x));
             }
@@ -332,7 +332,7 @@ fn set_controls(s: &mut Session, clip: ClipId, values: &serde_json::Map<String, 
 }
 
 /// Keep only the first of the undo steps made since `before`, under `label`.
-fn fold_undo(s: &mut Session, before: usize, label: &str) {
+pub(crate) fn fold_undo(s: &mut Session, before: usize, label: &str) {
     if s.history.undo.len() > before + 1 {
         s.history.undo.truncate(before + 1);
     }
@@ -1257,7 +1257,7 @@ pub fn commands() -> Vec<CommandSpec> {
             "graphics.template.export",
             "Export As Motion Graphics Template…",
             G,
-            r#"{"clip":id?,"name":str,"category":str="My Templates","description":str?,"controls":[{"layer":n|name,"param":"text|fill_color|size|font|position|enabled|…","name":str?,"kind":"text|color|slider|checkbox|font|position"?,"min":f64?,"max":f64?,"id":str?}]? (default: each text layer's text),"path":str? (default: the user templates folder),"embedFonts":bool=false,"fontLicense":str?}"#,
+            r#"{"clip":id?,"name":str,"category":str="My Templates","description":str?,"controls":[{"layer":n|name,"param":"text|fill_color|size|font|position|enabled|…","name":str?,"kind":"text|color|slider|number|checkbox|font|position"?,"min":f64?,"max":f64?,"id":str?}]? (default: each text layer's text),"path":str? (default: the user templates folder),"embedFonts":bool=false,"fontLicense":str?}"#,
             has_graphic,
             export_template,
         ),

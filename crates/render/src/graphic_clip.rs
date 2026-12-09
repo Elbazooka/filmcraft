@@ -106,11 +106,38 @@ pub fn text_layout(t: &TextProps) -> Arc<Layout> {
     layout_rich(&t.text, &st, &runs, &ps)
 }
 
+/// An ellipse arc sector (pie when `inner` is 0, donut ring sector otherwise), centred on
+/// the origin. Angles are degrees with 0 at the top, clockwise positive; the sweep
+/// `end - start` is clamped to one turn either way, so a negative sweep fills
+/// counter-clockwise (the RTL ring direction).
+fn arc_path(w: f32, h: f32, start: f32, end: f32, inner: f32) -> filmcraft_text::Path {
+    let sweep = (end - start).clamp(-360.0, 360.0);
+    if !sweep.is_finite() || sweep == 0.0 || w <= 0.0 || h <= 0.0 {
+        return filmcraft_text::Path::new();
+    }
+    let inner = inner.clamp(0.0, 1.0);
+    if sweep.abs() >= 360.0 && inner == 0.0 {
+        return filmcraft_text::Path::ellipse(0.0, 0.0, w, h);
+    }
+    let steps = ((sweep.abs() / 3.0).ceil() as usize).clamp(2, 180);
+    let at = |deg: f32, r: f32| {
+        let a = (deg - 90.0).to_radians();
+        (a.cos() * w * r, a.sin() * h * r)
+    };
+    let mut pts: Vec<(f32, f32)> = (0..=steps).map(|i| at(start + sweep * i as f32 / steps as f32, 1.0)).collect();
+    if inner > 0.0 {
+        pts.extend((0..=steps).rev().map(|i| at(start + sweep * i as f32 / steps as f32, inner)));
+    } else if sweep.abs() < 360.0 {
+        pts.push((0.0, 0.0));
+    }
+    filmcraft_text::Path::polygon(&pts)
+}
+
 /// A shape layer's outline in layer pixels (centred on the layer origin).
 pub fn shape_path(s: &ShapeProps) -> filmcraft_text::Path {
     let (w, h) = (s.size.0 / 2.0, s.size.1 / 2.0);
     match s.shape {
-        1 => filmcraft_text::Path::ellipse(0.0, 0.0, w, h),
+        1 => arc_path(w, h, s.arc_start, s.arc_end, s.arc_inner),
         2 => {
             let n = s.sides.max(3);
             let pts: Vec<(f32, f32)> = (0..n)

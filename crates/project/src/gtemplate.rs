@@ -58,19 +58,23 @@ pub enum ControlKind {
     Text,
     Color,
     Slider,
+    /// A numeric field for a float parameter whose exact value matters (data values,
+    /// percentages): typed entry instead of a slider drag. `min`/`max` still clamp.
+    Number,
     Checkbox,
     Font,
     Position,
 }
 
 impl ControlKind {
-    pub const ALL: [ControlKind; 6] =
-        [ControlKind::Text, ControlKind::Color, ControlKind::Slider, ControlKind::Checkbox, ControlKind::Font, ControlKind::Position];
+    pub const ALL: [ControlKind; 7] =
+        [ControlKind::Text, ControlKind::Color, ControlKind::Slider, ControlKind::Number, ControlKind::Checkbox, ControlKind::Font, ControlKind::Position];
     pub fn name(self) -> &'static str {
         match self {
             ControlKind::Text => "text",
             ControlKind::Color => "color",
             ControlKind::Slider => "slider",
+            ControlKind::Number => "number",
             ControlKind::Checkbox => "checkbox",
             ControlKind::Font => "font",
             ControlKind::Position => "position",

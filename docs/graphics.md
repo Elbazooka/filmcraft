@@ -303,6 +303,28 @@ the ramp toward Gradient End. The ramp turns with the layer.
 as a solid; the rest of the text keeps the ramp. A singular layer transform falls back to the
 solid fill colour.
 
+## Infographics
+
+Graphics ▸ Infographic… (`graphics.infographic`) builds a data graphic from values the user
+enters — counter (count-up number with prefix/suffix), bar chart (up to 6 labelled bars,
+negatives grow the other way from the zero baseline), timeline (up to 8 milestones;
+horizontal, or vertical on portrait frames), and percentage ring (animated arc sweep with a
+centre counter). The result is an ordinary graphic clip of text/shape layers with entrance
+keyframes, applied as one undo step and fully editable afterwards; responsive intro/outro
+protect the choreography when the clip is trimmed. Numbers shown are exactly the entered
+values (the dialog's pre-filled values are marked examples); an optional source line is
+rendered verbatim. Layout is Arabic RTL by default — bars grow right→left, the ring sweeps
+counter-clockwise, the timeline starts at the right — with Arabic-Indic or Western digits;
+`rtl: false` mirrors it. Portrait frames keep clear of the Shorts/Reels/TikTok action rail
+and caption zone. `dryRun: true` builds and reports the layers and final texts without
+placing anything.
+
+The ring uses ellipse arc parameters on shape layers: `arc_start` / `arc_end` (degrees,
+0 = top, clockwise positive; a negative sweep fills counter-clockwise) and `arc_inner`
+(inner radius as a percentage of the outer; 0 = pie sector). The defaults (0 → 360, inner
+0) are the whole ellipse. Template controls also gained a `number` kind: typed numeric
+entry for a float parameter whose exact value matters, clamped by `min`/`max` like a slider.
+
 ## Not yet
 
 Mask-with-text, per-layer blend modes, Bézier curves in the pen tool (paths are polygons), media

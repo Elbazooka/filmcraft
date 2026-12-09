@@ -406,6 +406,16 @@ pub(crate) fn template_controls(app: &mut FilmcraftApp, ui: &mut egui::Ui, clip:
                                 });
                             });
                         }
+                        ControlKind::Number => {
+                            let mut values = [current.and_then(|value| value.as_f64())];
+                            Field::new(label.clone()).show(ui, |ui, _| {
+                                let out =
+                                    NumberField::new(label.clone(), Bind::bound(&mut values[0])).look(FieldLook::Inline).automation_key(id.clone()).show(ui);
+                                for event in &out.edit.events {
+                                    send!(event, json!(values[0].unwrap_or_default()));
+                                }
+                            });
+                        }
                         ControlKind::Checkbox => {}
                     }
                 }

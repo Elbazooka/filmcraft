@@ -33,6 +33,7 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "transcript.removeFillers" => (tl!("Remove Filler Words"), "removeFillers", tl!("Remove Fillers")),
         "transcript.findDuplicates" => (tl!("Find Repeated Speech"), "findDuplicates", tl!("Remove Accepted")),
         "captions.kinetic" => (tl!("Kinetic Captions"), "kineticCaptions", tl!("Apply Kinetic Style")),
+        "graphics.infographic" => (tl!("Infographic"), "infographic", tl!("Add Infographic")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -63,6 +64,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "transcript.removeFillers" => "transcript.removeFillers",
         "transcript.findDuplicates" => "transcript.findDuplicates",
         "captions.kinetic" => "captions.kinetic",
+        "graphics.infographic" => "graphics.infographic",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -199,10 +201,29 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             let info = s.execute("captions.kinetic", json!({"dryRun": true})).unwrap_or_else(|_| json!({}));
             let mode = info["currentMode"].as_str().unwrap_or("highlight");
             let mode = if mode == "off" { "highlight" } else { mode };
-            (
-                json!({"preset":"custom","mode":mode,"accent":"#ffd166","size":54.0,"safeZone":"none","pill":true,"flagUncertain":true,"preview":true}),
-                info,
-            )
+            (json!({"preset":"custom","mode":mode,"accent":"#ffd166","size":54.0,"safeZone":"none","pill":true,"flagUncertain":true,"preview":true}), info)
+        }
+        "graphics.infographic" => {
+            // Example data only, marked as such in the dialog note: the graphic shows
+            // exactly the numbers entered here, nothing is invented.
+            let mut values = json!({
+                "kind": "counter", "title": "", "label": "", "source": "",
+                "rtl": true, "digits": "arabic", "seconds": 6.0, "animateSeconds": 1.6,
+                "from": 0.0, "to": 100.0, "prefix": "", "suffix": "", "decimals": 0,
+                "percent": 75.0, "orientation": "auto", "preview": true,
+            });
+            for (i, (label, value)) in [("مثال أ", 90.0), ("مثال ب", 65.0), ("مثال ج", 40.0), ("", 0.0), ("", 0.0), ("", 0.0)].iter().enumerate()
+            {
+                values[format!("barLabel.{i}")] = json!(label);
+                values[format!("barValue.{i}")] = json!(value);
+            }
+            for (i, (year, label)) in
+                [("السنة", "اكتب الحدث هنا"), ("السنة", "اكتب الحدث هنا"), ("السنة", "اكتب الحدث هنا"), ("", ""), ("", "")].iter().enumerate()
+            {
+                values[format!("tlYear.{i}")] = json!(year);
+                values[format!("tlLabel.{i}")] = json!(label);
+            }
+            (values, Value::Null)
         }
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
         "transcript.removeFillers" => (json!({"preview":true,"includeReview":false}), Value::Null),
@@ -581,6 +602,67 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
                 })
                 .full_width(),
             ]
+        }
+        "graphics.infographic" => {
+            let mut rows = vec![
+                choice(
+                    "kind",
+                    tl!("Type"),
+                    &[
+                        ("counter", tl!("Counter (عدّاد)")),
+                        ("bars", tl!("Bar chart (أعمدة)")),
+                        ("timeline", tl!("Timeline (خط زمني)")),
+                        ("ring", tl!("Percentage ring (نسبة)")),
+                    ],
+                    true,
+                ),
+                text("title", tl!("Title (العنوان)")),
+                text("label", tl!("Label (التسمية)")),
+                Param::number("from", tl!("Count from"), 0.0, 1.0, 2).visible_when("kind", "counter"),
+                Param::number("to", tl!("Count to"), 100.0, 1.0, 2).visible_when("kind", "counter"),
+                text("prefix", tl!("Prefix (before the number)")).visible_when("kind", "counter"),
+                Param::number("percent", tl!("Percent"), 75.0, 1.0, 2).visible_when("kind", "ring"),
+                choice(
+                    "orientation",
+                    tl!("Orientation"),
+                    &[("auto", tl!("Auto (by frame shape)")), ("horizontal", tl!("Horizontal")), ("vertical", tl!("Vertical"))],
+                    true,
+                )
+                .visible_when("kind", "timeline"),
+            ];
+            for i in 0..6 {
+                rows.push(Param::new(format!("barLabel.{i}"), format!("{} {}", tl!("Bar label"), i + 1), ParamKind::text("")).visible_when("kind", "bars"));
+                rows.push(
+                    Param::number(format!("barValue.{i}"), format!("{} {}", tl!("Bar value"), i + 1), 0.0, 1.0, 2)
+                        .visible_when("kind", "bars")
+                        .beside_previous(),
+                );
+            }
+            for i in 0..5 {
+                rows.push(Param::new(format!("tlYear.{i}"), format!("{} {}", tl!("Year"), i + 1), ParamKind::text("")).visible_when("kind", "timeline"));
+                rows.push(
+                    Param::new(format!("tlLabel.{i}"), format!("{} {}", tl!("Milestone"), i + 1), ParamKind::text("")).visible_when("kind", "timeline").beside_previous(),
+                );
+            }
+            rows.extend([
+                text("suffix", tl!("Suffix (unit after the number, e.g. مشترك)")),
+                Param::new("decimals", tl!("Decimals"), ParamKind::int(Some(0), Some(4), 0)),
+                choice("digits", tl!("Digits"), &[("arabic", tl!("Arabic-Indic (١٢٣)")), ("western", tl!("Western (123)"))], true),
+                check("rtl", tl!("Right-to-left layout (Arabic)")),
+                Param::number("seconds", tl!("Clip duration"), 6.0, 0.5, 1).bounds(Some(2.0), Some(60.0)).unit(UnitKind::Seconds),
+                Param::number("animateSeconds", tl!("Animation duration"), 1.6, 0.1, 1).bounds(Some(0.2), Some(10.0)).unit(UnitKind::Seconds),
+                text("source", tl!("Source line (المصدر, optional)")),
+                check("preview", tl!("Preview only (don't add yet)")),
+                Param::custom("infographicNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "The graphic shows exactly the numbers and labels you enter — the pre-filled values are examples, replace them with your data. Empty bar/milestone rows are skipped. The result is ordinary editable layers (one undo step)."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ]);
+            rows
         }
         "sequence.normalizeMixTrack" => {
             vec![Param::number("db", tl!("Normalize Mix Track to"), 0.0, 1.0, 1).bounds(Some(-96.0), Some(24.0)).unit(UnitKind::Decibels)]
@@ -1012,6 +1094,60 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
             result["timedBlocks"].as_u64().unwrap_or(0),
             result["captions"].as_u64().unwrap_or(0)
         );
+        return Ok(None);
+    }
+    if command == "graphics.infographic" {
+        // Assemble the data rows; empty rows are skipped, entered values pass through
+        // exactly. Preview builds and reports the final texts without placing anything.
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        let kind = p["kind"].as_str().unwrap_or("counter").to_string();
+        if let Some(m) = p.as_object_mut() {
+            m.remove("preview");
+            let mut items = Vec::new();
+            if kind == "bars" {
+                for i in 0..6 {
+                    let label = m.remove(&format!("barLabel.{i}")).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                    let value = m.remove(&format!("barValue.{i}")).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    if !label.trim().is_empty() {
+                        items.push(json!({"label": label, "value": value}));
+                    }
+                }
+            }
+            if kind == "timeline" {
+                for i in 0..5 {
+                    let year = m.remove(&format!("tlYear.{i}")).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                    let label = m.remove(&format!("tlLabel.{i}")).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                    if !year.trim().is_empty() && !label.trim().is_empty() {
+                        items.push(json!({"year": year, "label": label}));
+                    }
+                }
+            }
+            for i in 0..6 {
+                m.remove(&format!("barLabel.{i}"));
+                m.remove(&format!("barValue.{i}"));
+            }
+            for i in 0..5 {
+                m.remove(&format!("tlYear.{i}"));
+                m.remove(&format!("tlLabel.{i}"));
+            }
+            if !items.is_empty() {
+                m.insert("items".into(), Value::Array(items));
+            }
+            if preview {
+                m.insert("dryRun".into(), json!(true));
+            }
+        }
+        let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
+        if preview {
+            let texts: Vec<String> = result["finalTexts"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_string)).collect();
+            return Ok(Some(format!(
+                "{} layer(s) will be added, showing: {}. Uncheck Preview and click Add Infographic.",
+                result["layers"].as_u64().unwrap_or(0),
+                texts.join(" · ")
+            )));
+        }
+        app.ui.status =
+            format!("Infographic added: {} ({} layers, one undo step).", result["name"].as_str().unwrap_or_default(), result["layers"].as_u64().unwrap_or(0));
         return Ok(None);
     }
     let result = app.session.execute(command, p).map_err(|e| e.to_string())?;

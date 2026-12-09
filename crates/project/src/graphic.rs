@@ -186,6 +186,13 @@ pub(crate) fn layer_defs() -> Vec<EffectDef> {
                 p("size", "Size", ParamKind::Point, ParamValue::Vec2(Vec2::new(400.0, 200.0)), true, S),
                 fl("sides", "Polygon Sides", 6.0, (3.0, 64.0), (3.0, 16.0), "", S),
                 fl("corner_radius", "Corner Radius", 0.0, (0.0, 10_000.0), (0.0, 200.0), "", S),
+                // Ellipse arc (ring / pie): angles in degrees, 0 = top, clockwise positive.
+                // The defaults (0 → 360, inner 0) are the whole ellipse, so existing layers
+                // are unchanged. `arc_inner` is the inner radius as a percentage of the outer
+                // (0 = pie sector to the centre, > 0 = donut ring sector).
+                p("arc_start", "Arc Start", ParamKind::Angle, ParamValue::Float(0.0), true, S),
+                p("arc_end", "Arc End", ParamKind::Angle, ParamValue::Float(360.0), true, S),
+                fl("arc_inner", "Arc Inner Radius", 0.0, (0.0, 100.0), (0.0, 95.0), "%", S),
                 p("points", "Path Points", ParamKind::Curve { hue: false }, ParamValue::Curve(vec![]), false, S),
             ],
         ),
@@ -307,6 +314,12 @@ pub struct ShapeProps {
     pub size: (f32, f32),
     pub sides: u32,
     pub corner_radius: f32,
+    /// Ellipse arc start/end in degrees (0 = top, clockwise positive; a negative sweep
+    /// runs counter-clockwise). `0 → 360` is the whole ellipse.
+    pub arc_start: f32,
+    pub arc_end: f32,
+    /// Ellipse arc inner radius as a fraction of the outer (0 = pie sector, > 0 = ring).
+    pub arc_inner: f32,
     /// Path vertices in layer pixels (shape 3), closed.
     pub points: Vec<[f32; 2]>,
 }
@@ -401,6 +414,9 @@ pub fn eval_layer(e: &EffectInstance, t: Tick, frame: (u32, u32)) -> Option<Laye
                 size: (sz.x.max(0.0) as f32, sz.y.max(0.0) as f32),
                 sides: ff(e, "sides", t).round().clamp(3.0, 64.0) as u32,
                 corner_radius: ff(e, "corner_radius", t).max(0.0),
+                arc_start: ff(e, "arc_start", t),
+                arc_end: ff(e, "arc_end", t),
+                arc_inner: (ff(e, "arc_inner", t) / 100.0).clamp(0.0, 1.0),
                 points: val(e, "points", t).as_curve().map(<[_]>::to_vec).unwrap_or_default(),
             })
         }
@@ -519,7 +535,7 @@ pub fn new_vertical_text_layer(text: &str, position: Vec2, size: f64) -> EffectI
 /// Reset a layer's parameters to their defaults, keeping its content (name, text, shape kind,
 /// geometry and path) — Graphics ▸ Reset All Parameters.
 pub fn reset_layer_params(e: &mut EffectInstance) {
-    const KEEP: &[&str] = &["name", "text", "shape", "size", "sides", "points", "vertical", "box_width", "box_height"];
+    const KEEP: &[&str] = &["name", "text", "shape", "size", "sides", "points", "vertical", "box_width", "box_height", "arc_start", "arc_end", "arc_inner"];
     let Some(def) = crate::effect::find_effect(&e.effect) else { return };
     let mut fresh = def.instance();
     for k in KEEP {
