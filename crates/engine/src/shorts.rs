@@ -749,7 +749,7 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
         label: "Shorts Generator…",
         menu: &["Sequence"],
         shortcut: None,
-        params: r#"{"dryRun":bool? (analyse and propose, change nothing),"targetSeconds":15..60=45 (typical 30|45|60),"maxCandidates":1..50=8,"confirm":[{"id":str,"title":str? (default: verbatim hook),"cleanup":bool=false (opt-in filler/pause cleanup inside the Short),"reframe":bool=true (Smart Reframe, centre-crop fallback),"titleCard":bool=true,"captions":bool=true}]? (accepted candidates only; each becomes a NEW independent 1080x1920 sequence, source untouched; batch is ONE grouped undo, rolled back whole if any fails)}"#,
+        params: r#"{"dryRun":bool? (analyse and propose and change nothing),"targetSeconds":15..60=45 (typical 30|45|60),"maxCandidates":1..50=8,"confirm":[{"id":str,"title":str? (default: verbatim hook),"cleanup":bool=false (opt-in filler/pause cleanup inside the Short),"reframe":bool=true (Smart Reframe with centre-crop fallback),"titleCard":bool=true,"captions":bool=true}]? (accepted candidates only; each becomes a NEW independent 1080x1920 sequence with source untouched; batch is ONE grouped undo and rolled back whole if any fails)}"#,
         enabled: has_seq,
         run: propose,
         journal: true,

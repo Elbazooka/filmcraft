@@ -810,7 +810,7 @@ pub fn commands() -> Vec<CommandSpec> {
         label: "Infographic…",
         menu: &["Graphics"],
         shortcut: None,
-        params: r##"{"kind":"counter|bars|timeline|ring","title":str?,"label":str?,"source":str? (attribution line, shown verbatim),"rtl":bool=true,"digits":"arabic|western"?,"seconds":f64=6,"animateSeconds":f64=1.6,"accent":"#rrggbb"?,"font":str?,"dryRun":bool? (build and report layers/finalTexts, place nothing),"time":ticks?,"track":index?,
+        params: r##"{"kind":"counter|bars|timeline|ring","title":str?,"label":str?,"source":str? (attribution line shown verbatim),"rtl":bool=true,"digits":"arabic|western"?,"seconds":f64=6,"animateSeconds":f64=1.6,"accent":"#rrggbb"?,"font":str?,"dryRun":bool? (build and report layers/finalTexts and place nothing),"time":ticks?,"track":index?,
  counter: "from":f64=0,"to":f64,"prefix":str?,"suffix":str? (e.g. «مشترك» / "%"),"decimals":0..4=0,"separators":bool=true;
  bars: "items":[{"label":str,"value":f64}] (1..6, negatives grow the other way),"suffix":str?,"decimals":0..4;
  timeline: "items":[{"year":str|f64,"label":str}] (1..8; text years verbatim),"orientation":"auto|horizontal|vertical";

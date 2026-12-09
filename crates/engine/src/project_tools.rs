@@ -219,6 +219,7 @@ pub(crate) fn apply_layout(v: &mut Vec<CommandSpec>) {
     pool.extend(crate::director::commands());
     pool.extend(crate::shorts::commands());
     pool.extend(crate::pacing::commands());
+    pool.extend(crate::sfx::commands());
     pool.extend(crate::audio_intel::commands());
     // Apply Default Transitions to Selection works on selected clips too (⇧D), not only on
     // selected edit points; the Trim Monitor button keeps using the same id.
@@ -263,7 +264,7 @@ pub(crate) fn apply_layout(v: &mut Vec<CommandSpec>) {
         ),
         (At::After("sequence.applyAudioTransition"), vec!["trim.applyDefaultTransition"]),
         (At::After("sequence.showThroughEdits"), vec!["sequence.normalizeMixTrack"]),
-        (At::After("sequence.makeSubsequence"), vec!["sequence.transcribe", "director.propose", "shorts.propose", "pacing.analyze", "sequence.simplify"]),
+        (At::After("sequence.makeSubsequence"), vec!["sequence.transcribe", "director.propose", "shorts.propose", "pacing.analyze", "sfx.propose", "sequence.simplify"]),
         (At::After("captions.showAll"), vec!["captions.showActiveOnly", "captions.kinetic"]),
         (At::After("markers.addChapter"), vec!["markers.addFlashCue"]),
         (At::Before("file.close"), vec!["file.open"]),

@@ -41,6 +41,7 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "shorts.propose" => (tl!("Shorts Generator"), "shorts", tl!("Generate Accepted")),
         "pacing.analyze" => (tl!("Pacing & Retention"), "pacing", tl!("Apply Accepted Fixes")),
         "audio.voiceChain" => (tl!("Voice Chain (Audio Intelligence)"), "voiceChain", tl!("Apply Voice Chain")),
+        "sfx.propose" => (tl!("SFX Intelligence"), "sfx", tl!("Apply Accepted")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -79,6 +80,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "shorts.propose" => "shorts.propose",
         "pacing.analyze" => "pacing.analyze",
         "audio.voiceChain" => "audio.voiceChain",
+        "sfx.propose" => "sfx.propose",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -291,6 +293,19 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             // every setting with its reason before anything is applied (spec §10/§26).
             let info = s.execute("audio.voiceChain", json!({"dryRun": true})).unwrap_or_else(|_| json!({"clips": []}));
             (json!({"preset": "narration", "targetLufs": -14.0, "preview": true}), info)
+        }
+        "sfx.propose" => {
+            // Proposals are computed up front so each gets its own Accept checkbox
+            // (never pre-checked: assisted mode, spec §26). Accept keys encode
+            // kind@start-ms so intensity/toggle changes at submit still match the
+            // ticked sound at that moment.
+            let info = s.execute("sfx.propose", json!({"dryRun": true, "intensity": "standard"})).unwrap_or_else(|_| json!({"proposals": []}));
+            let mut values = json!({"preview": true, "intensity": "standard", "beds": true, "transitions": true, "emphasis": true, "echo": true});
+            for p in info["proposals"].as_array().map(|a| a.iter().take(20)).into_iter().flatten() {
+                let key = format!("accept.{}@{}", p["kind"].as_str().unwrap_or_default(), (p["start"].as_f64().unwrap_or(0.0) * 1000.0).round() as i64);
+                values[key] = json!(false);
+            }
+            (values, info)
         }
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
         "transcript.removeFillers" => (json!({"preview":true,"includeReview":false}), Value::Null),
@@ -1015,6 +1030,49 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
                 .full_width(),
             ]
         }
+        "sfx.propose" => {
+            let mut rows = vec![
+                check("preview", tl!("Preview only (don't apply yet)")),
+                choice(
+                    "intensity",
+                    tl!("Intensity"),
+                    &[("subtle", tl!("Subtle")), ("standard", tl!("Standard")), ("intense", tl!("Intense"))],
+                    true,
+                ),
+                check("beds", tl!("Ambience bed per scene (rise / fall / stop)")),
+                check("transitions", tl!("Whoosh on transitions")),
+                check("emphasis", tl!("Riser / hit / heartbeat on emphasis")),
+                check("echo", tl!("Echo on scary lines")),
+                Param::custom("sfxNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Every sound is procedurally synthesized in FilmCraft (original DSP, no third-party samples) and there is no music, ever. Beds change with each scene, rise into key moments, stop on them, and duck under narration. External libraries (Pixabay/Mixkit/Freesound) need API keys and per-file licence checks — a future decision. Tick Accept only for proposals you reviewed."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ];
+            let props = info["proposals"].as_array().cloned().unwrap_or_default();
+            if props.is_empty() {
+                rows.push(Param::content_line("none", tl!("No SFX proposals found (transcribe first).")));
+            }
+            for (i, p) in props.iter().take(20).enumerate() {
+                let pct = (p["confidence"].as_f64().unwrap_or(0.0) * 100.0).round();
+                let key = format!("accept.{}@{}", p["kind"].as_str().unwrap_or_default(), (p["start"].as_f64().unwrap_or(0.0) * 1000.0).round() as i64);
+                rows.push(check(
+                    &key,
+                    &format!(
+                        "Accept #{} [{}] at {:.1}s ({pct}%, {:+.0} dB vs narration): \u{201c}{}\u{201d}",
+                        i + 1,
+                        p["kind"].as_str().unwrap_or_default(),
+                        p["start"].as_f64().unwrap_or(0.0),
+                        p["levelRelativeToNarrationDb"].as_f64().unwrap_or(0.0),
+                        p["evidence"].as_str().unwrap_or_default()
+                    ),
+                ));
+            }
+            rows
+        }
         "sequence.simplify" => vec![
             text("name", tl!("Sequence Name")),
             Param::section(tl!("Remove")),
@@ -1391,6 +1449,80 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
         }
         let result = app.session.execute(command, json!({"targetSeconds": 45, "confirm": confirm})).map_err(|e| e.to_string())?;
         app.ui.status = format!("Generated {} Short(s) as independent 9:16 sequences (one undo step).", result["generated"].as_u64().unwrap_or(0));
+        return Ok(None);
+    }
+    if command == "sfx.propose" {
+        // Preview first (§26 assisted mode): list proposals with evidence, level and
+        // confidence. Applying re-probes with the chosen intensity/toggles and sends
+        // only the ticked sounds (matched by kind + moment) as explicit confirms;
+        // the engine folds them into one grouped undo step.
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        let probe = json!({
+            "dryRun": true,
+            "intensity": p["intensity"].as_str().unwrap_or("standard"),
+            "beds": p["beds"].as_bool().unwrap_or(true),
+            "transitions": p["transitions"].as_bool().unwrap_or(true),
+            "emphasis": p["emphasis"].as_bool().unwrap_or(true),
+            "echo": p["echo"].as_bool().unwrap_or(true),
+        });
+        let found = app.session.execute(command, probe.clone()).map_err(|e| e.to_string())?;
+        let props = found["proposals"].as_array().cloned().unwrap_or_default();
+        if props.is_empty() {
+            return Ok(Some(tl!("No SFX proposals found.").into()));
+        }
+        if preview {
+            let list: Vec<String> = props
+                .iter()
+                .take(8)
+                .enumerate()
+                .map(|(i, pr)| {
+                    format!(
+                        "#{} [{}] at {:.1}s ({}%)",
+                        i + 1,
+                        pr["kind"].as_str().unwrap_or_default(),
+                        pr["start"].as_f64().unwrap_or(0.0),
+                        (pr["confidence"].as_f64().unwrap_or(0.0) * 100.0).round()
+                    )
+                })
+                .collect();
+            return Ok(Some(format!(
+                "{} SFX proposal(s): {}. Tick Accept for the ones to apply, uncheck Preview, and click Apply Accepted.",
+                props.len(),
+                list.join("; ")
+            )));
+        }
+        let ticked: Vec<(String, f64)> = p
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .filter(|(k, v)| k.starts_with("accept.") && v.as_bool().unwrap_or(false))
+                    .filter_map(|(k, _)| {
+                        let rest = k.strip_prefix("accept.")?;
+                        let (kind, ms) = rest.rsplit_once('@')?;
+                        Some((kind.to_string(), ms.parse::<f64>().ok()? / 1000.0))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let confirm: Vec<Value> = props
+            .iter()
+            .filter(|pr| {
+                ticked.iter().any(|(kind, at)| {
+                    pr["kind"].as_str() == Some(kind.as_str()) && (pr["start"].as_f64().unwrap_or(-9.0) - at).abs() < 0.6
+                })
+            })
+            .map(|pr| json!({"id": pr["id"]}))
+            .collect();
+        if confirm.is_empty() {
+            return Ok(Some(tl!("No proposal accepted; nothing applied.").into()));
+        }
+        let mut apply = probe;
+        if let Some(m) = apply.as_object_mut() {
+            m.remove("dryRun");
+            m.insert("confirm".into(), json!(confirm));
+        }
+        let result = app.session.execute(command, apply).map_err(|e| e.to_string())?;
+        app.ui.status = format!("Applied {} SFX proposal(s) (one undo step).", result["applied"].as_u64().unwrap_or(0));
         return Ok(None);
     }
     if command == "pacing.analyze" {
@@ -1800,6 +1932,12 @@ mod tests {
 
     #[test]
     fn every_command_with_a_menu_dialog_can_be_bound() {
-        crate::panels::clip_dialogs::tests::assert_dialog_commands_bindable("menu_dialogs::meta", |id| meta(id).is_some(), &["project.matteColor"]);
+        // graphics.infographic: `kind` and its per-kind values are genuinely required
+        // engine parameters (the dialog supplies them), so it cannot be key-bound bare.
+        crate::panels::clip_dialogs::tests::assert_dialog_commands_bindable(
+            "menu_dialogs::meta",
+            |id| meta(id).is_some(),
+            &["project.matteColor", "graphics.infographic"],
+        );
     }
 }

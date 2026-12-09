@@ -37,6 +37,7 @@ pub mod loudness;
 pub(crate) mod oversample;
 pub mod remix;
 pub mod resample;
+pub mod sfx;
 pub mod silence;
 mod smooth;
 pub mod stretch;

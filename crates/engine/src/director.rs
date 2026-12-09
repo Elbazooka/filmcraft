@@ -966,7 +966,7 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
         label: "Director Proposals…",
         menu: &["Sequence"],
         shortcut: None,
-        params: r#"{"dryRun":bool? (analyse and propose, change nothing),"types":[str]? (infographicCounter|infographicRing|infographicBars|map|punchIn|lowerThird|chapterTitle|quoteCard|cameraDrift|brollMarker),"maxProposals":1..200=40,"confirm":[{"id":str,"edits":{field:value}?}]? (accepted proposals only; rejected ones are simply not confirmed; applied as ONE grouped undo, rolled back whole if any fails)}"#,
+        params: r#"{"dryRun":bool? (analyse and propose and change nothing),"types":[str]? (infographicCounter|infographicRing|infographicBars|map|punchIn|lowerThird|chapterTitle|quoteCard|cameraDrift|brollMarker),"maxProposals":1..200=40,"confirm":[{"id":str,"edits":{field:value}?}]? (accepted proposals only; rejected ones are simply not confirmed; applied as ONE grouped undo and rolled back whole if any fails)}"#,
         enabled: has_seq,
         run: propose,
         journal: true,

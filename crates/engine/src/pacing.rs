@@ -872,7 +872,7 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
         label: "Pacing & Retention…",
         menu: &["Sequence"],
         shortcut: None,
-        params: r#"{"dryRun":bool? (analyse and report, change nothing),"segmentSeconds":5..60=15,"longPauseSeconds":0.5..30=2,"staticSeconds":5..300=20,"openLoopSeconds":5..300=20,"confirm":[{"id":str}]? (accepted flags only; rejected ones are simply not confirmed; fixes applied as ONE grouped undo, rolled back whole if any fails)}"#,
+        params: r#"{"dryRun":bool? (analyse and report and change nothing),"segmentSeconds":5..60=15,"longPauseSeconds":0.5..30=2,"staticSeconds":5..300=20,"openLoopSeconds":5..300=20,"confirm":[{"id":str}]? (accepted flags only; rejected ones are simply not confirmed; fixes applied as ONE grouped undo and rolled back whole if any fails)}"#,
         enabled: has_seq,
         run: analyze_cmd,
         journal: true,

@@ -20,6 +20,7 @@ pub mod demo;
 pub mod director;
 pub mod audio_intel;
 pub mod pacing;
+pub mod sfx;
 pub mod shorts;
 pub mod doc_path;
 pub mod essential_sound;
