@@ -467,3 +467,60 @@ fn locked_tracks_are_never_modified_by_range_removal() {
     assert_eq!(q.audio_tracks[0].items.len(), 1, "locked A1 untouched (the engine refuses this case before applying)");
     assert_eq!(q.audio_tracks[0].items[0].range(), TimeRange::from_bounds(s(0.0), s(10.0)));
 }
+
+fn seq_words(list: &[(&str, f32)]) -> Vec<SeqWord> {
+    list.iter()
+        .enumerate()
+        .map(|(i, (text, confidence))| SeqWord {
+            text: text.to_string(),
+            start: s(i as f64),
+            end: s(i as f64 + 0.5),
+            clip: ClipId(1),
+            item: MEDIA,
+            index: i,
+            track: 0,
+            speaker: None,
+            confidence: *confidence,
+        })
+        .collect()
+}
+
+#[test]
+fn egyptian_filler_tiers_never_auto_remove_meaning() {
+    // آه means "yes"; يعني/بص/كدة are discourse markers; only the hesitation is auto.
+    let w = seq_words(&[("آه", 1.0), ("يعنى", 1.0), ("بصّ", 1.0), ("كدة", 1.0), ("اممم", 1.0), ("على", 1.0), ("فكرة", 1.0), ("تمام", 1.0)]);
+    let auto: Vec<String> = ARABIC_FILLERS_AUTO.iter().map(|x| x.to_string()).collect();
+    let review: Vec<String> = ARABIC_FILLERS_REVIEW.iter().map(|x| x.to_string()).collect();
+    let hits = find_filler_hits(&w, &auto, &review);
+    let tier = |i: usize| hits.iter().find(|h| h.range.start == i).map(|h| h.tier);
+    assert_eq!(tier(0), Some(FillerTier::Review), "آه (yes) is never auto-removed");
+    assert_eq!(tier(1), Some(FillerTier::Review), "يعنى variant matches يعني, review-only");
+    assert_eq!(tier(2), Some(FillerTier::Review));
+    assert_eq!(tier(3), Some(FillerTier::Review), "كدة variant matches كده, review-only");
+    assert_eq!(tier(4), Some(FillerTier::Auto), "hesitation sound is auto-eligible");
+    assert!(hits.iter().any(|h| h.range == (5..7) && h.tier == FillerTier::Review), "phrase على فكرة: {hits:?}");
+    assert_eq!(tier(7), Some(FillerTier::Review));
+    // Tier B is disjoint from Tier A by match key, so nothing can be both.
+    let a: Vec<String> = ARABIC_FILLERS_AUTO.iter().map(|x| filler_match_key(x)).collect();
+    assert!(ARABIC_FILLERS_REVIEW.iter().all(|x| !a.contains(&filler_match_key(x))));
+}
+
+#[test]
+fn filler_match_key_folds_arabic_variants_only_for_matching() {
+    assert_eq!(filler_match_key("يعنى،"), filler_match_key("يعني"));
+    assert_eq!(filler_match_key("كدة"), filler_match_key("كده"));
+    assert_eq!(filler_match_key("آه"), filler_match_key("اه"));
+    assert_eq!(filler_match_key("أصل"), filler_match_key("اصل"));
+    assert_eq!(filler_match_key("بصّ"), filler_match_key("بص"));
+    assert_eq!(filler_match_key("حرفيًّا"), filler_match_key("حرفيا"));
+    assert_eq!(filler_match_key("Um,"), "um");
+}
+
+#[test]
+fn uncertain_filler_hit_is_demoted_to_review() {
+    let w = seq_words(&[("اممم", 0.3), ("ممم", 0.95)]);
+    let auto: Vec<String> = ARABIC_FILLERS_AUTO.iter().map(|x| x.to_string()).collect();
+    let hits = find_filler_hits(&w, &auto, &[]);
+    assert_eq!(hits[0].tier, FillerTier::Review, "low-confidence hesitation must be reviewed");
+    assert_eq!(hits[1].tier, FillerTier::Auto);
+}

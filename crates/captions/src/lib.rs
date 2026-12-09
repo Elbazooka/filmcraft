@@ -101,6 +101,39 @@ mod tests {
     }
 
     #[test]
+    fn arabic_srt_and_webvtt_round_trip() {
+        // Egyptian Arabic as spoken, Arabic punctuation, a two-line cue: write → parse must
+        // return identical cues (UTF-8 end to end, no silent script loss).
+        let sec = filmcraft_time::TICKS_PER_SECOND;
+        let doc = Document {
+            cues: vec![
+                Cue { start: Tick(0), end: Tick(2 * sec), text: "أهلا بيكم، عاملين إيه؟".into(), ..Default::default() },
+                Cue {
+                    start: Tick(2 * sec),
+                    end: Tick(5 * sec),
+                    text: "النهارده هنحكي حكاية غريبة…\nحصلت في قرية صغيرة.".into(),
+                    ..Default::default()
+                },
+            ],
+            language: Some("ar".into()),
+            ..Default::default()
+        };
+        for format in [Format::Srt, Format::WebVtt] {
+            let bytes = write(&doc, format, write_options(false, None));
+            let text = String::from_utf8(bytes.clone()).expect("caption export is UTF-8");
+            assert!(text.contains("أهلا بيكم، عاملين إيه؟"), "{format:?}: {text}");
+            let back = parse(&bytes, format).unwrap();
+            assert_eq!(back.cues.len(), 2, "{format:?}");
+            for (a, b) in doc.cues.iter().zip(&back.cues) {
+                assert_eq!((a.start, a.end, &a.text), (b.start, b.end, &b.text), "{format:?}");
+            }
+        }
+        // TTML carries the track language: Arabic must not export as xml:lang="en".
+        let ttml = String::from_utf8(write(&doc, Format::Ttml, write_options(false, None))).unwrap();
+        assert!(ttml.contains("xml:lang=\"ar\""), "{ttml}");
+    }
+
+    #[test]
     fn track_formats() {
         assert_eq!(track_format(Format::Scc), CaptionFormat::Cea608);
         assert_eq!(track_format(Format::Mcc), CaptionFormat::Cea708);

@@ -737,15 +737,67 @@ fn remove_pauses(s: &mut Session, p: &Value) -> Result<Value> {
     remove_ranges(s, "Remove Pauses", ranges)
 }
 
+/// Remove filler words, preview-first (spec §5/§32). Defaults are language-aware: Arabic
+/// transcripts use the Egyptian tiers (hesitations auto-eligible; discourse markers like يعني
+/// and آه — "yes" — review-only, never auto-deleted), other languages the English list.
+/// `dryRun` returns the hits without editing. Applying removes auto hits; review hits need
+/// explicit confirmation: `includeReview` (whole tier) or `confirm: [{from, to}]` (per hit,
+/// inclusive sequence word indices as reported by a dry run). A hit containing an uncertain
+/// word is always review-only. `fillers` overrides the auto list (review protection stays).
 fn remove_fillers(s: &mut Session, p: &Value) -> Result<Value> {
     let words = sequence_words(s);
-    let fillers: Vec<String> = match p.get("fillers").and_then(Value::as_array) {
+    let language = sequence_language(s, &words);
+    let arabic = language == "ar";
+    let strings = |list: &[&str]| list.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+    let auto: Vec<String> = match p.get("fillers").and_then(Value::as_array) {
         Some(a) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
-        None => tx::DEFAULT_FILLERS.iter().map(|f| f.to_string()).collect(),
+        None if arabic => strings(tx::ARABIC_FILLERS_AUTO),
+        None => strings(tx::DEFAULT_FILLERS),
     };
-    let hits = tx::find_fillers(&words, &fillers);
-    let ranges = tx::filler_ranges(&words, &hits, s.sequence_rate());
-    remove_ranges(s, "Remove Filler Words", ranges)
+    let review: Vec<String> = if arabic { strings(tx::ARABIC_FILLERS_REVIEW) } else { Vec::new() };
+    let hits = tx::find_filler_hits(&words, &auto, &review);
+    let hit_json = |h: &tx::FillerHit| {
+        json!({
+            "from": h.range.start,
+            "to": h.range.end - 1,
+            "text": words[h.range.clone()].iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "),
+            "tier": if h.tier == tx::FillerTier::Auto { "auto" } else { "review" },
+            "confidence": words[h.range.clone()].iter().map(|w| w.confidence).fold(1.0f32, f32::min),
+            "uncertain": words[h.range.clone()].iter().any(SeqWord::is_uncertain),
+        })
+    };
+    let hits_json: Vec<Value> = hits.iter().map(hit_json).collect();
+    let (n_auto, n_review) =
+        (hits.iter().filter(|h| h.tier == tx::FillerTier::Auto).count(), hits.iter().filter(|h| h.tier == tx::FillerTier::Review).count());
+    if bool_p(p, "dryRun").unwrap_or(false) {
+        return Ok(json!({"dryRun": true, "language": language, "hits": hits_json, "auto": n_auto, "review": n_review, "removed": 0}));
+    }
+    let include_review = bool_p(p, "includeReview").unwrap_or(false);
+    let confirmed: Vec<(usize, usize)> = p
+        .get("confirm")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| Some((c.get("from")?.as_u64()? as usize, c.get("to")?.as_u64()? as usize)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let selected: Vec<std::ops::Range<usize>> = hits
+        .iter()
+        .filter(|h| h.tier == tx::FillerTier::Auto || include_review || confirmed.contains(&(h.range.start, h.range.end - 1)))
+        .map(|h| h.range.clone())
+        .collect();
+    let review_removed = hits.iter().filter(|h| h.tier == tx::FillerTier::Review && selected.contains(&h.range)).count();
+    let ranges = tx::filler_ranges(&words, &selected, s.sequence_rate());
+    let mut result = remove_ranges(s, "Remove Filler Words", ranges)?;
+    if let Some(o) = result.as_object_mut() {
+        o.insert("language".into(), json!(language));
+        o.insert("hits".into(), json!(hits_json));
+        o.insert("auto".into(), json!(n_auto));
+        o.insert("review".into(), json!(n_review));
+        o.insert("reviewKept".into(), json!(n_review - review_removed));
+    }
+    Ok(result)
 }
 
 /// Language of the sequence transcript: majority language (by word count) of the transcripts the
@@ -882,7 +934,15 @@ pub fn commands() -> Vec<CommandSpec> {
             remove_pauses,
             true,
         ),
-        spec("transcript.removeFillers", "Remove Filler Words", &["Sequence", "Transcript"], r#"{"fillers":[str]?}"#, has_transcript, remove_fillers, true),
+        spec(
+            "transcript.removeFillers",
+            "Remove Filler Words…",
+            &["Sequence", "Transcript"],
+            r#"{"fillers":[str]?,"dryRun":bool?,"includeReview":bool?,"confirm":[{"from":word,"to":word}]?}"#,
+            has_transcript,
+            remove_fillers,
+            true,
+        ),
         spec(
             "transcript.setWordText",
             "Correct Transcript Word",

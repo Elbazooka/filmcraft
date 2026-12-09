@@ -251,33 +251,93 @@ pub fn find_pauses(words: &[SeqWord], min: Tick, keep: Tick, rate: FrameRate) ->
     out
 }
 
-/// The default filler words and phrases (configurable in preferences and per command).
+/// The default English filler words and phrases (per-command override: `fillers`).
 pub const DEFAULT_FILLERS: &[&str] = &["um", "uh", "umm", "uhm", "erm", "er", "ah", "hmm", "mm", "mhm"];
 
-/// Filler words: word index ranges matching one of `fillers` (each a word or a phrase such as
-/// "you know"; case and punctuation ignored).
-pub fn find_fillers(words: &[SeqWord], fillers: &[String]) -> Vec<std::ops::Range<usize>> {
-    let norm: Vec<String> = words.iter().map(SeqWord::normalized).collect();
-    let mut phrases: Vec<Vec<String>> = fillers
-        .iter()
-        .map(|f| f.split_whitespace().map(filmcraft_project::transcript::normalize_word).filter(|s| !s.is_empty()).collect::<Vec<_>>())
-        .filter(|p| !p.is_empty())
-        .collect();
-    // longest phrases first, so "you know" wins over a lone "you"
-    phrases.sort_by_key(|p| std::cmp::Reverse(p.len()));
+/// Egyptian Arabic Tier A fillers: non-lexical hesitation sounds that carry no meaning.
+/// Auto-eligible (still preview-first at the command level, spec §5/§32).
+pub const ARABIC_FILLERS_AUTO: &[&str] = &["إمم", "اممم", "ممم", "همم", "أمم", "آآ", "ااا", "امممم", "مممم"];
+
+/// Egyptian Arabic Tier B fillers: discourse markers that frequently carry meaning, emphasis or
+/// narrative rhythm (يعني explanatory, بص attention, كده deictic, آه commonly means "yes").
+/// REVIEW-ONLY: never auto-deleted; applying one needs explicit confirmation (spec §5).
+pub const ARABIC_FILLERS_REVIEW: &[&str] = &[
+    "يعني", "بص", "طب", "طيب", "كده", "أصل", "آه", "عارف", "انت عارف", "فاهم", "شوف", "اسمع", "خلاص", "تمام", "ماشي", "عمومًا", "بصراحة",
+    "حرفيًا", "فعلًا", "طبعًا", "أكيد", "المهم", "على فكرة", "من الآخر", "زي ما تقول", "خلينا نقول", "بص يا سيدي", "شوف بقى",
+];
+
+/// Whether a filler hit may be removed automatically or only after human review.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FillerTier {
+    Auto,
+    Review,
+}
+
+/// One filler hit: word index range + tier. A hit containing an uncertain word
+/// ([`SeqWord::is_uncertain`]) is always demoted to [`FillerTier::Review`] — a mis-recognised
+/// word must not be deleted as a filler.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FillerHit {
+    pub range: std::ops::Range<usize>,
+    pub tier: FillerTier,
+}
+
+/// Match key for filler matching ONLY (never rewrites transcript/caption text): lower-case,
+/// edge punctuation trimmed, Arabic diacritics (U+064B–U+0652, U+0670) and tatweel stripped,
+/// آ/أ/إ folded to ا, ى to ي, ة to ه — so يعني/يعنى, كده/كدة, آه/اه match one entry. This
+/// folding merges distinct words (على/علي), so it must not leak into search or duplicate
+/// detection without separate review.
+pub fn filler_match_key(s: &str) -> String {
+    filmcraft_project::transcript::normalize_word(s)
+        .chars()
+        .filter_map(|c| match c {
+            '\u{0640}' | '\u{064b}'..='\u{0652}' | '\u{0670}' => None,
+            'آ' | 'أ' | 'إ' => Some('ا'),
+            'ى' => Some('ي'),
+            'ة' => Some('ه'),
+            c => Some(c),
+        })
+        .collect()
+}
+
+/// Filler hits for the `auto` and `review` phrase lists (each entry a word or a phrase such as
+/// "you know" / "على فكرة"; case, punctuation and Arabic orthographic variants ignored via
+/// [`filler_match_key`]). Longest phrases win; a phrase listed in both tiers is review-only.
+/// Hits containing an uncertain word are demoted to review.
+pub fn find_filler_hits(words: &[SeqWord], auto: &[String], review: &[String]) -> Vec<FillerHit> {
+    let norm: Vec<String> = words.iter().map(|w| filler_match_key(&w.text)).collect();
+    let phrases = |list: &[String], tier: FillerTier| {
+        list.iter()
+            .map(|f| (f.split_whitespace().map(filler_match_key).filter(|s| !s.is_empty()).collect::<Vec<_>>(), tier))
+            .filter(|(p, _)| !p.is_empty())
+            .collect::<Vec<_>>()
+    };
+    let mut all = phrases(review, FillerTier::Review);
+    all.extend(phrases(auto, FillerTier::Auto));
+    // longest phrases first, so "you know" wins over a lone "you"; review before auto on ties
+    all.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then((a.1 == FillerTier::Auto).cmp(&(b.1 == FillerTier::Auto))));
+    all.dedup();
     let mut out = Vec::new();
     let mut i = 0;
     while i < norm.len() {
-        let hit = phrases.iter().find(|p| i + p.len() <= norm.len() && p.iter().enumerate().all(|(k, w)| norm[i + k] == *w));
+        let hit = all.iter().find(|(p, _)| i + p.len() <= norm.len() && p.iter().enumerate().all(|(k, w)| norm[i + k] == *w));
         match hit {
-            Some(p) => {
-                out.push(i..i + p.len());
-                i += p.len();
+            Some((p, tier)) => {
+                let range = i..i + p.len();
+                let tier = if words[range.clone()].iter().any(SeqWord::is_uncertain) { FillerTier::Review } else { *tier };
+                out.push(FillerHit { range: range.clone(), tier });
+                i = range.end;
             }
             None => i += 1,
         }
     }
     out
+}
+
+/// Filler words: word index ranges matching one of `fillers` (each a word or a phrase such as
+/// "you know"; case and punctuation ignored).
+pub fn find_fillers(words: &[SeqWord], fillers: &[String]) -> Vec<std::ops::Range<usize>> {
+    find_filler_hits(words, fillers, &[]).into_iter().map(|h| h.range).collect()
 }
 
 /// Timeline ranges removing the filler words `hits`: each word range snapped to the nearest frames

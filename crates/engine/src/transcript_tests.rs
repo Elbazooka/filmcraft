@@ -219,3 +219,45 @@ fn set_word_text_corrects_and_marks_certain() {
     assert!(s.execute("transcript.setWordText", json!({"from": 0, "text": "  "})).is_err());
     assert!(s.execute("transcript.setWordText", json!({"text": "x"})).is_err());
 }
+
+#[test]
+fn arabic_fillers_preview_then_apply_keeps_review_words() {
+    let (mut s, item, _) = session();
+    let sin = s.active_sequence().unwrap().audio_tracks[0].items[0].source_in;
+    let sec = |x: f64| sin + Tick::from_seconds_f64(x);
+    let mut t = Transcript { language: "ar".into(), ..Default::default() };
+    for (text, a, b) in [("آه", 0.2, 0.5), ("يعني", 0.6, 0.9), ("اممم", 1.0, 1.3), ("خلاص", 1.4, 1.8), ("كده", 1.9, 2.2)] {
+        t.words.push(Word::new(text, sec(a), sec(b)));
+    }
+    t.normalize();
+    s.execute("transcript.set", json!({"item": item.0, "transcript": serde_json::to_value(&t).unwrap()})).unwrap();
+    let before = s.active_sequence().unwrap().duration();
+
+    // Dry run: hits reported, nothing cut. آه/يعني/خلاص/كده review, اممم auto.
+    let r = s.execute("transcript.removeFillers", json!({"dryRun": true})).unwrap();
+    assert_eq!(r["language"], "ar", "{r}");
+    assert_eq!((r["auto"].as_u64(), r["review"].as_u64(), r["removed"].as_u64()), (Some(1), Some(4), Some(0)), "{r}");
+    assert_eq!(s.active_sequence().unwrap().duration(), before, "preview changes nothing");
+    assert_eq!(words(&mut s).len(), 5);
+
+    // Apply: only the hesitation goes; آه (yes) and the markers stay.
+    let r = s.execute("transcript.removeFillers", json!({})).unwrap();
+    assert_eq!(r["removed"], 1, "{r}");
+    assert_eq!(r["reviewKept"], 4, "{r}");
+    let w = words(&mut s);
+    assert!(w.contains(&"آه".to_string()) && w.contains(&"يعني".to_string()) && !w.contains(&"اممم".to_string()), "{w:?}");
+    s.execute("edit.undo", json!({})).unwrap();
+    assert_eq!(words(&mut s).len(), 5, "one undo step");
+
+    // Explicit per-hit confirmation removes exactly that review word (يعني at index 1).
+    let r = s.execute("transcript.removeFillers", json!({"confirm": [{"from": 1, "to": 1}]})).unwrap();
+    assert_eq!(r["removed"], 2, "auto + confirmed: {r}");
+    let w = words(&mut s);
+    assert!(!w.contains(&"يعني".to_string()) && w.contains(&"آه".to_string()), "{w:?}");
+    s.execute("edit.undo", json!({})).unwrap();
+
+    // Whole-tier confirmation removes review words too.
+    let r = s.execute("transcript.removeFillers", json!({"includeReview": true})).unwrap();
+    assert_eq!(r["removed"], 5, "{r}");
+    assert_eq!(r["reviewKept"], 0);
+}

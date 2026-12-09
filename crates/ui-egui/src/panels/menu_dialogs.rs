@@ -27,6 +27,7 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "sequence.normalizeMixTrack" => (tl!("Normalize Mix Track"), "normalizeMix", tl!("OK")),
         "sequence.simplify" => (tl!("Simplify Sequence"), "simplify", tl!("Simplify")),
         "sequence.transcribe" => (tl!("Transcribe Sequence"), "transcribe", tl!("Transcribe")),
+        "transcript.removeFillers" => (tl!("Remove Filler Words"), "removeFillers", tl!("Remove Fillers")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -51,6 +52,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "sequence.normalizeMixTrack" => "sequence.normalizeMixTrack",
         "sequence.simplify" => "sequence.simplify",
         "sequence.transcribe" => "sequence.transcribe",
+        "transcript.removeFillers" => "transcript.removeFillers",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -170,6 +172,7 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             Value::Null,
         ),
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
+        "transcript.removeFillers" => (json!({"preview":true,"includeReview":false}), Value::Null),
         "sequence.simplify" => (
             json!({"name":s.state.active_sequence.and_then(|q| s.project.item(q)).map(|i| tlf!("{name} (Simplified)", name=i.name)).unwrap_or_default(),"removeDisabled":true,"removeEmptyTracks":true,"closeGaps":false,"moveClipsDown":false,"removeVideoEffects":false,"removeAudioEffects":false,"removeText":false,"keep":"both"}),
             Value::Null,
@@ -393,6 +396,18 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
         "sequence.normalizeMixTrack" => {
             vec![Param::number("db", tl!("Normalize Mix Track to"), 0.0, 1.0, 1).bounds(Some(-96.0), Some(24.0)).unit(UnitKind::Decibels)]
         }
+        "transcript.removeFillers" => vec![
+            check("preview", tl!("Preview only (don't cut yet)")),
+            check("includeReview", tl!("Also remove review words (discourse markers like يعني / آه)")),
+            Param::custom("fillerNote", "", |ui, _, _| {
+                Text::new(tl!(
+                    "Hesitation sounds are removed automatically. Words that can carry meaning (يعني, بص, آه = yes) and uncertain words are review-only and stay unless you tick the box above."
+                ))
+                .shade(Shade::Muted)
+                .show(ui)
+            })
+            .full_width(),
+        ],
         "sequence.simplify" => vec![
             text("name", tl!("Sequence Name")),
             Param::section(tl!("Remove")),
@@ -499,6 +514,46 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
             )));
         }
         app.ui.status = tl!("Remove Silence: analysing in the background (see Progress)").into();
+        return Ok(None);
+    }
+    if command == "transcript.removeFillers" {
+        // Preview first (spec §5): list auto vs review hits without cutting; uncheck Preview
+        // and click again to apply (one undo step). Review words need the explicit tick.
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        if let Some(m) = p.as_object_mut() {
+            m.remove("preview");
+            if preview {
+                m.insert("dryRun".into(), json!(true));
+            }
+        }
+        let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
+        if preview {
+            let list = |tier: &str| {
+                result["hits"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|h| h["tier"] == tier)
+                    .take(12)
+                    .map(|h| h["text"].as_str().unwrap_or_default().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let (auto, review) = (result["auto"].as_u64().unwrap_or(0), result["review"].as_u64().unwrap_or(0));
+            if auto + review == 0 {
+                return Ok(Some(tl!("No filler words found.").into()));
+            }
+            return Ok(Some(format!(
+                "{auto} to remove: {}. {review} review-only (kept unless ticked): {}. Uncheck Preview and click Remove Fillers to apply.",
+                list("auto"),
+                list("review")
+            )));
+        }
+        app.ui.status = format!(
+            "Removed {} filler(s); {} review word(s) kept.",
+            result["removed"].as_u64().unwrap_or(0),
+            result["reviewKept"].as_u64().unwrap_or(0)
+        );
         return Ok(None);
     }
     let result = app.session.execute(command, p).map_err(|e| e.to_string())?;

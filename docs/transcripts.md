@@ -58,9 +58,10 @@ the control channel and MCP agents can do the same.
 | `transcript.select` | Mark In/Out around words `from..=to` (frame-snapped outward) and move the playhead there. |
 | `transcript.extract` / `transcript.lift` | Extract (ripple) or lift the words' frames on the targeted tracks. |
 | `transcript.renameSpeaker` | Rename a speaker by name (every transcript) or by index in one `item`. |
-| `transcript.removeFillers` | Ripple-delete filler words (`fillers`, default um/uh/erm/…; phrases such as "you know" allowed). |
+| `transcript.removeFillers` | Ripple-delete filler words, preview-first: `dryRun` lists hits without cutting. Defaults are language-aware — English um/uh/erm/…, Arabic (Egyptian) hesitation sounds (اممم/ممم…) auto-eligible while discourse markers that can carry meaning (يعني، بص، كده، آه = "yes") are review-only and need `includeReview` or per-hit `confirm: [{from, to}]`; a hit containing an uncertain word is always review-only. `fillers` overrides the auto list (phrases such as "you know" / "على فكرة" allowed; Arabic orthographic variants match). One undo step. |
 | `transcript.removePauses` | Ripple-delete pauses longer than `minSeconds`, keeping `keepSeconds` of air on both sides. |
-| `transcript.createCaptions` | Lay the words out as captions on a new caption track (`maxChars`, `lines`, `minSeconds`, `maxSeconds`, `gapFrames`). |
+| `transcript.createCaptions` | Lay the words out as captions on a new caption track (`maxChars`, `lines`, `minSeconds`, `maxSeconds`, `gapFrames`). The track takes the transcript's language (Arabic captions export as `ar`, not English); the result reports `uncertainWords` — low-confidence words to review, never auto-corrected. |
+| `transcript.setWordText` | Correct one word's text (`item` + `index`, or `from` as a sequence word index; `text`). The corrected word becomes certain (confidence 1.0). One undo step. |
 | `transcript.models` / `transcript.downloadModel` | List the speech models (size, licence, installed) / download one. |
 
 ## Speech recognition
@@ -73,7 +74,11 @@ the next starts) and places a start that follows a pause late, so the word bound
 against the audio (`filmcraft_speech::vad`): a pause of 0.2 s or more inside a word's span ends
 the word and starts the next one after the pause, and silence at the edges is trimmed. That is
 what `transcript.removePauses` and the extract / lift cuts see. Speakers are labelled by
-clustering per-chunk MFCC statistics (`filmcraft_speech::diarize`); no model is involved.
+clustering per-chunk MFCC statistics (`filmcraft_speech::diarize`); no model is involved. Each
+word carries a recogniser confidence (geometric-mean token probability, punctuation excluded —
+an uncalibrated proxy); words below 0.60 are uncertain: underlined in the Transcript panel for
+human review and never auto-corrected or auto-deleted as fillers. Arabic (`ar`) is a selectable
+transcription language in Settings and the Transcribe dialog.
 
 Both are **optional features**, off by default and never built for the web:
 
