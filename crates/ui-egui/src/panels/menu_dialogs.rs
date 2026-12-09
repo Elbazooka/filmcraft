@@ -37,6 +37,7 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "captions.kinetic" => (tl!("Kinetic Captions"), "kineticCaptions", tl!("Apply Kinetic Style")),
         "graphics.infographic" => (tl!("Infographic"), "infographic", tl!("Add Infographic")),
         "graphics.map" => (tl!("Map"), "map", tl!("Add Map")),
+        "director.propose" => (tl!("Director Proposals"), "director", tl!("Apply Accepted")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -71,6 +72,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "captions.kinetic" => "captions.kinetic",
         "graphics.infographic" => "graphics.infographic",
         "graphics.map" => "graphics.map",
+        "director.propose" => "director.propose",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -250,6 +252,16 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             }),
             Value::Null,
         ),
+        "director.propose" => {
+            // Proposals are computed up front so each gets its own Accept checkbox
+            // (never pre-checked: assisted mode, spec §26).
+            let info = s.execute("director.propose", json!({"dryRun": true})).unwrap_or_else(|_| json!({"proposals": []}));
+            let mut values = json!({"preview": true});
+            for i in 0..info["proposals"].as_array().map_or(0, |c| c.len().min(20)) {
+                values[format!("accept.{i}")] = json!(false);
+            }
+            (values, info)
+        }
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
         "transcript.removeFillers" => (json!({"preview":true,"includeReview":false}), Value::Null),
         "transcript.findDuplicates" => {
@@ -825,6 +837,37 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
             rows.push(check("force", tl!("Remove accepted even if audio could not be verified (I reviewed them)")));
             rows
         }
+        "director.propose" => {
+            let mut rows = vec![
+                check("preview", tl!("Preview only (don't apply yet)")),
+                Param::custom("directorNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Rule-based director (v1): deterministic rules over the transcript propose infographics for spoken numbers, maps for place names, punch-ins, lower thirds, chapter titles, quote cards and B-roll markers — each with its exact evidence quote and confidence. Nothing auto-applies; tick Accept only for proposals you reviewed. An LLM director is a future external-cost decision, not included here."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ];
+            let props = info["proposals"].as_array().cloned().unwrap_or_default();
+            if props.is_empty() {
+                rows.push(Param::content_line("none", tl!("No director proposals found (transcribe first).")));
+            }
+            for (i, p) in props.iter().take(20).enumerate() {
+                let pct = (p["confidence"].as_f64().unwrap_or(0.0) * 100.0).round();
+                rows.push(check(
+                    &format!("accept.{i}"),
+                    &format!(
+                        "Accept #{} [{}] at {:.1}s ({pct}%): \u{201c}{}\u{201d}",
+                        i + 1,
+                        p["kind"].as_str().unwrap_or_default(),
+                        p["start"].as_f64().unwrap_or(0.0),
+                        p["evidence"].as_str().unwrap_or_default()
+                    ),
+                ));
+            }
+            rows
+        }
         "sequence.simplify" => vec![
             text("name", tl!("Sequence Name")),
             Param::section(tl!("Remove")),
@@ -1077,6 +1120,51 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
         }
         let result = app.session.execute(command, apply).map_err(|e| e.to_string())?;
         app.ui.status = format!("Applied {} emphasis punch-in(s).", result["accepted"].as_u64().unwrap_or(0));
+        return Ok(None);
+    }
+    if command == "director.propose" {
+        // Preview first (§26 assisted mode): list proposals with evidence and
+        // confidence. Applying sends only the ticked proposals as explicit confirms;
+        // the engine folds them into one grouped undo step.
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        let found = app.session.execute(command, json!({"dryRun": true})).map_err(|e| e.to_string())?;
+        let props = found["proposals"].as_array().cloned().unwrap_or_default();
+        if props.is_empty() {
+            return Ok(Some(tl!("No director proposals found.").into()));
+        }
+        if preview {
+            let list: Vec<String> = props
+                .iter()
+                .take(8)
+                .enumerate()
+                .map(|(i, pr)| {
+                    format!(
+                        "#{} [{}] at {:.1}s ({}%)",
+                        i + 1,
+                        pr["kind"].as_str().unwrap_or_default(),
+                        pr["start"].as_f64().unwrap_or(0.0),
+                        (pr["confidence"].as_f64().unwrap_or(0.0) * 100.0).round()
+                    )
+                })
+                .collect();
+            return Ok(Some(format!(
+                "{} proposal(s): {}. Tick Accept for the ones to apply, uncheck Preview, and click Apply Accepted.",
+                props.len(),
+                list.join("; ")
+            )));
+        }
+        let confirm: Vec<Value> = props
+            .iter()
+            .take(20)
+            .enumerate()
+            .filter(|(i, _)| p[format!("accept.{i}")].as_bool().unwrap_or(false))
+            .map(|(_, pr)| json!({"id": pr["id"]}))
+            .collect();
+        if confirm.is_empty() {
+            return Ok(Some(tl!("No proposal accepted; nothing applied.").into()));
+        }
+        let result = app.session.execute(command, json!({"confirm": confirm})).map_err(|e| e.to_string())?;
+        app.ui.status = format!("Applied {} director proposal(s) (one undo step).", result["applied"].as_u64().unwrap_or(0));
         return Ok(None);
     }
     if command == "transcript.removeFillers" {
