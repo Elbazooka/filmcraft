@@ -223,6 +223,7 @@ pub(crate) fn apply_layout(v: &mut Vec<CommandSpec>) {
     pool.extend(crate::audio_intel::commands());
     pool.extend(crate::proposal_backbone::commands());
     pool.extend(crate::repurpose::commands());
+    pool.extend(crate::scene_studio::commands());
     // Apply Default Transitions to Selection works on selected clips too (⇧D), not only on
     // selected edit points; the Trim Monitor button keeps using the same id.
     if let Some(c) = v.iter_mut().find(|c| c.id == "trim.applyDefaultTransition")
@@ -276,6 +277,9 @@ pub(crate) fn apply_layout(v: &mut Vec<CommandSpec>) {
                 "sfx.propose",
                 "formats.propose",
                 "variants.propose",
+                "scene.analyze",
+                "thumbnail.propose",
+                "continuity.check",
                 "export.preflight",
                 "sequence.simplify",
             ],

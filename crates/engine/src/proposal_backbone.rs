@@ -32,7 +32,7 @@ use crate::commands::{CommandSpec, always, bad, bool_p, f64_p, has_seq, str_p, u
 use crate::{EngineError, Result, Session};
 
 const MAX_CONFIDENCE: f64 = 0.97;
-const SOURCES: &[&str] = &["director", "shorts", "pacing", "sfx", "silence", "duplicates", "fillers", "formats", "variants"];
+const SOURCES: &[&str] = &["director", "shorts", "pacing", "sfx", "silence", "duplicates", "fillers", "formats", "variants", "continuity"];
 
 type Run = fn(&mut Session, &Value) -> Result<Value>;
 type Enabled = fn(&Session) -> std::result::Result<(), String>;
@@ -46,7 +46,7 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
         spec(
             "ai.proposals.list",
             "AI Proposal Inbox",
-            r#"{"sources":["director|shorts|pacing|sfx|silence|duplicates|fillers|formats|variants"]?,"shortsTargetSeconds":15..60=45,"sfxIntensity":"subtle|standard|intense"?,"directorTypes":[str]?}"#,
+            r#"{"sources":["director|shorts|pacing|sfx|silence|duplicates|fillers|formats|variants|continuity"]?,"shortsTargetSeconds":15..60=45,"sfxIntensity":"subtle|standard|intense"?,"directorTypes":[str]?}"#,
             has_seq,
             list_cmd,
             false,
@@ -826,6 +826,46 @@ fn aggregate(s: &mut Session, p: &Value, cmd: &str) -> Result<Aggregate> {
                 }
                 Err(e) => warnings.push(json!({"source": "variants", "warning": e.to_string()})),
             },
+            "continuity" => match s.execute("continuity.check", json!({"dryRun": true})) {
+                Ok(r) => {
+                    for flag in r["flags"].as_array().cloned().unwrap_or_default() {
+                        let severity = flag["severity"].as_str().unwrap_or("medium");
+                        let mut reasons = str_list(&flag["reasons"]);
+                        reasons.push(format!(
+                            "suggested fix: {} ({})",
+                            flag["suggestedFix"]["description"].as_str().unwrap_or_default(),
+                            flag["suggestedFix"]["scope"].as_str().unwrap_or_default()
+                        ));
+                        proposals.push(Proposal {
+                            id: format!("continuity:{}", flag["id"].as_str().unwrap_or_default()),
+                            source: "continuity",
+                            kind: flag["kind"].as_str().unwrap_or_default().to_string(),
+                            // No stored threshold for this operation: never
+                            // auto-accepted, explicit accept only (§26).
+                            operation: "continuity",
+                            start: tick_of(&flag, "startTicks"),
+                            end: tick_of(&flag, "endTicks"),
+                            evidence: flag["evidence"].as_str().unwrap_or_default().to_string(),
+                            confidence: cap_confidence(flag["confidence"].as_f64().unwrap_or(0.0)),
+                            reasons,
+                            payload_command: "continuity.check",
+                            confirm: json!({"id": flag["id"]}),
+                            risk: match severity {
+                                "low" => "low",
+                                "high" => "high",
+                                _ => "medium",
+                            },
+                            touches_clips: touches(&flag["suggestedFix"]["payload"]),
+                            editable: json!([]),
+                            detail: flag.clone(),
+                            ripple_group: None,
+                            sequence_wide: false,
+                            guard_ranges: Vec::new(),
+                        });
+                    }
+                }
+                Err(e) => warnings.push(json!({"source": "continuity", "warning": e.to_string()})),
+            },
             _ => {}
         }
     }
@@ -988,6 +1028,12 @@ fn apply_selected(s: &mut Session, agg: &Aggregate, accept: &[Value], cmd: &str)
             let confirm: Vec<Value> = pacing.iter().map(|(prop, _)| prop.confirm.clone()).collect();
             let r = s.execute("pacing.analyze", json!({"confirm": confirm}))?;
             results.push(json!({"source": "pacing", "result": r}));
+        }
+        let continuity = by_source("continuity");
+        if !continuity.is_empty() {
+            let confirm: Vec<Value> = continuity.iter().map(|(prop, _)| prop.confirm.clone()).collect();
+            let r = s.execute("continuity.check", json!({"confirm": confirm}))?;
+            results.push(json!({"source": "continuity", "result": r}));
         }
         let duplicates = by_source("duplicates");
         if !duplicates.is_empty() {

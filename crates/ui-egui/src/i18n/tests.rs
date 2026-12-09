@@ -601,6 +601,7 @@ fn system_language_preference_uses_the_host_languages() {
         "ja" => "ja-JP",
         "zh-cn" => "zh_CN.UTF-8",
         "ko" => "ko-KR",
+        "ar" => "ar-EG",
         other => panic!("no host tag for {other}"),
     };
     for (code, lang) in std::iter::once(("en", Lang::EN)).chain(translated()) {
@@ -1050,6 +1051,9 @@ fn arabic_catalog_covers_ai_surfaces_and_menus() {
         "Alternative Edits",
         "Media Asset Manager",
         "Pre-export check",
+        "Scene Analysis Report",
+        "Thumbnail Generator",
+        "Continuity Check",
         "Export preset",
         "Queue export",
         "Acknowledge warnings and export anyway",

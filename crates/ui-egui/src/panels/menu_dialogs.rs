@@ -46,6 +46,9 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "variants.propose" => (tl!("Alternative Edits"), "variants", tl!("Generate Accepted")),
         "assets.list" => (tl!("Media Asset Manager"), "assets", tl!("Search")),
         "export.preflight" => (tl!("Pre-export check"), "preflight", tl!("Run pre-export check")),
+        "scene.analyze" => (tl!("Scene Analysis Report"), "sceneAnalysis", tl!("Run Scene Analysis")),
+        "thumbnail.propose" => (tl!("Thumbnail Generator"), "thumbnail", tl!("Export Accepted Thumbnails")),
+        "continuity.check" => (tl!("Continuity Check"), "continuity", tl!("Apply Accepted Fixes")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -89,6 +92,9 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "variants.propose" => "variants.propose",
         "assets.list" => "assets.list",
         "export.preflight" => "export.preflight",
+        "scene.analyze" => "scene.analyze",
+        "thumbnail.propose" => "thumbnail.propose",
+        "continuity.check" => "continuity.check",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -356,6 +362,30 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
                 .execute("export.preflight", json!({"preset": "YouTube 1080p Full HD"}))
                 .unwrap_or_else(|e| json!({"ok": false, "critical": [{"message": e.to_string()}], "warnings": []}));
             (json!({"preset": "YouTube 1080p Full HD", "measureLoudness": false}), info)
+        }
+        "scene.analyze" => {
+            // Report computed up front; the dialog is read-only analysis.
+            let info =
+                s.execute("scene.analyze", json!({"markdown": true})).unwrap_or_else(|e| json!({"scenes": [], "summary": {}, "warnings": [e.to_string()]}));
+            (json!({"sampleFrames": true, "measureAudio": true}), info)
+        }
+        "thumbnail.propose" => {
+            // Candidates computed up front; Accept never pre-checked (§26).
+            // Headline defaults to the opening spoken words verbatim.
+            let info = s.execute("thumbnail.propose", json!({"dryRun": true})).unwrap_or_else(|_| json!({"candidates": [], "headline": ""}));
+            let mut values = json!({"preview": true, "headline": info["headline"], "layout": "faceRightTextLeft", "shorts": false, "path": ""});
+            for i in 0..info["candidates"].as_array().map_or(0, |c| c.len().min(12)) {
+                values[format!("accept.{i}")] = json!(false);
+            }
+            (values, info)
+        }
+        "continuity.check" => {
+            let info = s.execute("continuity.check", json!({"dryRun": true})).unwrap_or_else(|_| json!({"flags": []}));
+            let mut values = json!({"preview": true});
+            for i in 0..info["flags"].as_array().map_or(0, |c| c.len().min(20)) {
+                values[format!("accept.{i}")] = json!(false);
+            }
+            (values, info)
         }
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
         "transcript.removeFillers" => (json!({"preview":true,"includeReview":false}), Value::Null),
@@ -1032,6 +1062,126 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
                         f["kind"].as_str().unwrap_or_default(),
                         f["severity"].as_str().unwrap_or_default(),
                         f["start"].as_f64().unwrap_or(0.0),
+                        f["evidence"].as_str().unwrap_or_default(),
+                        f["suggestedFix"]["description"].as_str().unwrap_or_default()
+                    ),
+                ));
+            }
+            rows
+        }
+        "scene.analyze" => {
+            let summary = format!(
+                "{} scene(s) on {} · {:.1}s · {} flagged · {} speech words",
+                info["summary"]["scenes"].as_u64().unwrap_or(0),
+                info["pictureTrack"].as_str().unwrap_or("—"),
+                info["summary"]["durationSeconds"].as_f64().unwrap_or(0.0),
+                info["summary"]["flaggedScenes"].as_u64().unwrap_or(0),
+                info["summary"]["speechWords"].as_u64().unwrap_or(0),
+            );
+            let mut rows = vec![
+                Param::custom("sceneSummary", "", move |ui, _, _| Text::new(summary.clone()).shade(Shade::Muted).show(ui)).full_width(),
+                Param::custom("sceneNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Rule-based scene analysis (v1): measured clip spans, word timings, one sampled frame per scene and source-audio loudness. No LLM/vision model — emotion and story meaning are not measured. Face boxes are anonymous."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ];
+            let scenes = info["scenes"].as_array().cloned().unwrap_or_default();
+            if scenes.is_empty() {
+                rows.push(Param::content_line("none", tl!("No scenes found (add enabled video clips first).")));
+            }
+            for sc in scenes.iter().take(20) {
+                let flags = sc["flags"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+                let line = format!(
+                    "#{} {:.1}–{:.1}s [{}] {} — {} words{}",
+                    sc["index"].as_u64().unwrap_or(0) + 1,
+                    sc["start"].as_f64().unwrap_or(0.0),
+                    sc["end"].as_f64().unwrap_or(0.0),
+                    sc["shotType"].as_str().unwrap_or_default(),
+                    sc["name"].as_str().unwrap_or_default(),
+                    sc["speechWords"].as_u64().unwrap_or(0),
+                    if flags.is_empty() { String::new() } else { format!(" ⚠ {flags}") },
+                );
+                rows.push(
+                    Param::custom(format!("scene.{}", sc["index"].as_u64().unwrap_or(0)), "", move |ui, _, _| Text::new(line.clone()).show(ui)).full_width(),
+                );
+            }
+            rows
+        }
+        "thumbnail.propose" => {
+            let mut rows = vec![
+                check("preview", tl!("Preview only (don't export yet)")),
+                text("headline", tl!("Headline (defaults to your opening words)")),
+                choice(
+                    "layout",
+                    tl!("Layout"),
+                    &[
+                        ("faceRightTextLeft", tl!("Face right, text left (RTL)")),
+                        ("faceLeftTextRight", tl!("Face left, text right")),
+                        ("centre", tl!("Centre / bottom band")),
+                    ],
+                    true,
+                ),
+                check("shorts", tl!("Shorts size 1080×1920 (else 1280×720)")),
+                text("path", tl!("Export PNG path (empty = preview data only)")),
+                Param::custom("thumbNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Real frames from your footage, scored on measured sharpness/brightness/contrast and anonymous face boxes. No invented claims, no AI-generated imagery. Tick Accept only for candidates you reviewed."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ];
+            let cands = info["candidates"].as_array().cloned().unwrap_or_default();
+            if cands.is_empty() {
+                rows.push(Param::content_line("none", tl!("No thumbnail candidates found.")));
+            }
+            for (i, c) in cands.iter().take(12).enumerate() {
+                rows.push(check(
+                    &format!("accept.{i}"),
+                    &format!(
+                        "Accept #{} at {:.1}s (score {:.2}, {}%): {} · faces {}",
+                        i + 1,
+                        c["at"].as_f64().unwrap_or(0.0),
+                        c["score"].as_f64().unwrap_or(0.0),
+                        (c["confidence"].as_f64().unwrap_or(0.0) * 100.0).round(),
+                        c["clipName"].as_str().unwrap_or_default(),
+                        c["faces"].as_u64().map_or("unmeasured".into(), |n| n.to_string()),
+                    ),
+                ));
+            }
+            rows
+        }
+        "continuity.check" => {
+            let mut rows = vec![
+                check("preview", tl!("Preview only (don't apply yet)")),
+                Param::custom("continuityNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Rule-based continuity (v1): measured loudness/brightness jumps, caption style, scale, bed gaps, missing media, black gaps and the no-music guard. Appearance/clothing/environment need a vision model and are not claimed. Tick Accept only for fixes you reviewed."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ];
+            let flags = info["flags"].as_array().cloned().unwrap_or_default();
+            if flags.is_empty() {
+                rows.push(Param::content_line("none", tl!("No continuity problems found.")));
+            }
+            for (i, f) in flags.iter().take(20).enumerate() {
+                rows.push(check(
+                    &format!("accept.{i}"),
+                    &format!(
+                        "Accept #{} [{} · {}] at {:.1}s ({}%): {} → {}",
+                        i + 1,
+                        f["kind"].as_str().unwrap_or_default(),
+                        f["severity"].as_str().unwrap_or_default(),
+                        f["start"].as_f64().unwrap_or(0.0),
+                        (f["confidence"].as_f64().unwrap_or(0.0) * 100.0).round(),
                         f["evidence"].as_str().unwrap_or_default(),
                         f["suggestedFix"]["description"].as_str().unwrap_or_default()
                     ),
@@ -1851,6 +2001,117 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
             })
             .map_err(|e| e.to_string())?;
         app.ui.status = format!("Applied {} SFX proposal(s) (one undo step).", result["applied"].as_u64().unwrap_or(0));
+        return Ok(None);
+    }
+    if command == "scene.analyze" {
+        // Read-only report; nothing is applied from this dialog.
+        let found = app.session.execute(command, json!({"markdown": true})).map_err(|e| e.to_string())?;
+        let scenes = found["scenes"].as_array().cloned().unwrap_or_default();
+        let list: Vec<String> = scenes
+            .iter()
+            .take(8)
+            .map(|sc| {
+                format!(
+                    "#{} {} [{}]",
+                    sc["index"].as_u64().unwrap_or(0) + 1,
+                    sc["name"].as_str().unwrap_or_default(),
+                    sc["shotType"].as_str().unwrap_or_default()
+                )
+            })
+            .collect();
+        return Ok(Some(format!(
+            "{} scene(s): {}. {} flagged. Full JSON/Markdown via the scene.analyze command.",
+            scenes.len(),
+            list.join("; "),
+            found["summary"]["flaggedScenes"].as_u64().unwrap_or(0)
+        )));
+    }
+    if command == "thumbnail.propose" {
+        // Preview first (§26): scored real-frame candidates. Exporting sends
+        // only the ticked candidates with the edited headline/layout.
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        let found = app.session.execute(command, json!({"dryRun": true})).map_err(|e| e.to_string())?;
+        let cands = found["candidates"].as_array().cloned().unwrap_or_default();
+        if cands.is_empty() {
+            return Ok(Some(tl!("No thumbnail candidates found.").into()));
+        }
+        if preview {
+            let list: Vec<String> = cands
+                .iter()
+                .take(6)
+                .enumerate()
+                .map(|(i, c)| format!("#{} at {:.1}s (score {:.2})", i + 1, c["at"].as_f64().unwrap_or(0.0), c["score"].as_f64().unwrap_or(0.0)))
+                .collect();
+            return Ok(Some(format!(
+                "{} candidate(s): {}. Headline: «{}». Tick Accept, uncheck Preview, and click Export Accepted Thumbnails.",
+                cands.len(),
+                list.join("; "),
+                p["headline"].as_str().unwrap_or_default()
+            )));
+        }
+        let path = p["path"].as_str().unwrap_or_default().trim().to_string();
+        let confirm: Vec<Value> = cands
+            .iter()
+            .take(12)
+            .enumerate()
+            .filter(|(i, _)| p[format!("accept.{i}")].as_bool().unwrap_or(false))
+            .map(|(_, c)| {
+                let mut entry = json!({
+                    "id": c["id"],
+                    "headline": p["headline"].as_str().unwrap_or_default(),
+                    "layout": p["layout"].as_str().unwrap_or("faceRightTextLeft"),
+                    "shorts": p["shorts"].as_bool().unwrap_or(false),
+                });
+                if !path.is_empty() {
+                    entry["path"] = json!(path);
+                }
+                entry
+            })
+            .collect();
+        if confirm.is_empty() {
+            return Ok(Some(tl!("No candidate accepted; nothing exported.").into()));
+        }
+        if path.is_empty() {
+            return Ok(Some(tl!("Set an export PNG path first, then export the accepted candidate.").into()));
+        }
+        let result = app.session.execute(command, json!({"confirm": confirm})).map_err(|e| e.to_string())?;
+        app.ui.status = format!("Exported {} thumbnail PNG(s) from real frames.", result["exported"].as_u64().unwrap_or(0));
+        return Ok(None);
+    }
+    if command == "continuity.check" {
+        // Preview first (§26): flags with measured evidence; applying sends
+        // only ticked flags, one grouped undo, rollback whole on failure.
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        let found = app.session.execute(command, json!({"dryRun": true})).map_err(|e| e.to_string())?;
+        let flags = found["flags"].as_array().cloned().unwrap_or_default();
+        if flags.is_empty() {
+            return Ok(Some(tl!("No continuity problems found.").into()));
+        }
+        if preview {
+            let list: Vec<String> = flags
+                .iter()
+                .take(8)
+                .enumerate()
+                .map(|(i, f)| format!("#{} [{}] at {:.1}s", i + 1, f["kind"].as_str().unwrap_or_default(), f["start"].as_f64().unwrap_or(0.0)))
+                .collect();
+            return Ok(Some(format!(
+                "{} continuity flag(s): {}. Tick Accept for the fixes to apply, uncheck Preview, and click Apply Accepted Fixes.",
+                flags.len(),
+                list.join("; ")
+            )));
+        }
+        let confirm: Vec<Value> = flags
+            .iter()
+            .take(20)
+            .enumerate()
+            .filter(|(i, _)| p[format!("accept.{i}")].as_bool().unwrap_or(false))
+            .map(|(_, f)| json!({"id": f["id"]}))
+            .collect();
+        if confirm.is_empty() {
+            return Ok(Some(tl!("No fix accepted; nothing applied.").into()));
+        }
+        let result = app.session.execute(command, json!({"confirm": confirm})).map_err(|e| e.to_string())?;
+        app.ui.status = format!("Applied {} continuity fix(es) (one undo step).", result["applied"].as_u64().unwrap_or(0));
         return Ok(None);
     }
     if command == "pacing.analyze" {

@@ -405,3 +405,21 @@
 	Read-only inventory. Provenance is stated, never invented: user-provided media has no recorded licence — verify before publishing. Missing media relinks via Link Media / media.relink.	جرد للقراءة بس. المصدر بيتصرح بيه ومبيتخترعش: وسائطك ملهاش ترخيص مسجل — اتأكد قبل النشر. الوسائط المفقودة بتتربط من ربط الوسائط.
 	Interface language (this project)	لغة الواجهة (المشروع ده)
 	Social and YouTube presets normalize loudness to −14 LUFS. The check reports music-guard critical errors, missing media, uncertain captions and loudness before anything is queued.	إعدادات السوشيال ويوتيوب بتوحد مستوى الصوت على −14 LUFS. الفحص بيبلغ عن أخطاء حارس الموسيقى الحرجة والوسائط المفقودة والكابشن غير المؤكد ومستوى الصوت قبل ما أي حاجة تدخل القائمة.
+	Scene Analysis Report	تقرير تحليل المشاهد
+	Run Scene Analysis	شغّل تحليل المشاهد
+	Thumbnail Generator	مولّد الصور المصغرة
+	Export Accepted Thumbnails	صدّر الصور المصغرة المقبولة
+	Continuity Check	فحص الاستمرارية
+	Rule-based scene analysis (v1): measured clip spans, word timings, one sampled frame per scene and source-audio loudness. No LLM/vision model — emotion and story meaning are not measured. Face boxes are anonymous.	تحليل مشاهد بالقواعد (v1): مدد كليبات وتوقيتات كلمات مقاسة، فريم واحد من كل مشهد، ومستوى صوت المصدر. مفيش نموذج لغوي أو رؤية — المشاعر ومعنى القصة مبيتقاسوش. مربعات الوش مجهولة الهوية.
+	No scenes found (add enabled video clips first).	مفيش مشاهد (ضيف كليبات فيديو مفعّلة الأول).
+	Headline (defaults to your opening words)	العنوان (افتراضيًا كلماتك الافتتاحية)
+	Face right, text left (RTL)	الوش يمين والنص شمال (RTL)
+	Face left, text right	الوش شمال والنص يمين
+	Centre / bottom band	في النص / شريط تحت
+	Shorts size 1080×1920 (else 1280×720)	مقاس شورتس 1080×1920 (غير كده 1280×720)
+	Export PNG path (empty = preview data only)	مسار تصدير PNG (فاضي = بيانات معاينة بس)
+	Real frames from your footage, scored on measured sharpness/brightness/contrast and anonymous face boxes. No invented claims, no AI-generated imagery. Tick Accept only for candidates you reviewed.	فريمات حقيقية من تصويرك، متقيّمة بالحدة والإضاءة والتباين المقاسين ومربعات وش مجهولة. مفيش ادعاءات مخترعة ولا صور مولّدة بالذكاء الاصطناعي. علّم قبول بس على اللي راجعته.
+	No thumbnail candidates found.	مفيش مرشحين للصورة المصغرة.
+	Rule-based continuity (v1): measured loudness/brightness jumps, caption style, scale, bed gaps, missing media, black gaps and the no-music guard. Appearance/clothing/environment need a vision model and are not claimed. Tick Accept only for fixes you reviewed.	استمرارية بالقواعد (v1): قفزات مستوى صوت وإضاءة مقاسة، ستايل كابشن، مقاس، فجوات خلفية، وسائط مفقودة، فجوات سودا، وحارس منع الموسيقى. المظهر والملابس والبيئة محتاجين نموذج رؤية ومش بندّعيهم. علّم قبول بس على الإصلاحات اللي راجعتها.
+	No continuity problems found.	مفيش مشاكل استمرارية.
+	Set an export PNG path first, then export the accepted candidate.	حدد مسار تصدير PNG الأول، وبعدين صدّر المرشح المقبول.
