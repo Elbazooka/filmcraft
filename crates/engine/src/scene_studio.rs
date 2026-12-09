@@ -176,7 +176,7 @@ fn clip_info(s: &Session, track_name: &str, track_index: usize, it: &TrackItem, 
 }
 
 /// Enabled video and audio clips of the active sequence, time-ordered.
-fn collect_clips(s: &Session) -> (Vec<ClipInfo>, Vec<ClipInfo>) {
+pub(crate) fn collect_clips(s: &Session) -> (Vec<ClipInfo>, Vec<ClipInfo>) {
     let Some(q) = s.active_sequence() else { return (Vec::new(), Vec::new()) };
     let mut video = Vec::new();
     let mut audio = Vec::new();
@@ -289,7 +289,7 @@ pub(crate) fn frame_stats(rgba: &[u8], w: u32, h: u32) -> FrameStats {
 
 /// Decode one frame of a clip at a sequence time, scaled toward `target_w`.
 /// Original media only (never a proxy); `None` when it cannot be decoded.
-fn sample_frame(s: &Session, clip: &ClipInfo, at: Tick, target_w: u32) -> Option<(u32, u32, Vec<u8>)> {
+pub(crate) fn sample_frame(s: &Session, clip: &ClipInfo, at: Tick, target_w: u32) -> Option<(u32, u32, Vec<u8>)> {
     let (root, media, _) = s.project.resolve_media(clip.item)?;
     if media.offline || clip.offline {
         return None;

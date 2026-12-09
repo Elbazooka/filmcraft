@@ -68,7 +68,7 @@ jobs:
           FILMCRAFT_REQUIRE_WINRES: "1"
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
           CRAFT_FONTS_REQUIRED: "1"
-        run: cargo build --release --locked -p filmcraft --features whisper,face-tracking --target x86_64-pc-windows-msvc
+        run: cargo build --release --locked -p filmcraft --features whisper,face-tracking,ai-providers --target x86_64-pc-windows-msvc
 
       - name: Stage artifact
         id: stage
@@ -125,10 +125,10 @@ jobs:
             linux-cargo-
 
       - name: Check touched crates
-        run: cargo check --locked -p filmcraft-audio-dsp -p filmcraft-edit -p filmcraft-vision --features face-tracking,download && cargo check --locked -p filmcraft-engine --features face-tracking,vision-download
+        run: cargo check --locked -p filmcraft-audio-dsp -p filmcraft-edit -p filmcraft-vision --features face-tracking,download && cargo check --locked -p filmcraft-engine --features face-tracking,vision-download,ai-providers
 
       - name: Test audio-dsp, edit and vision crates
         run: cargo test --locked -p filmcraft-audio-dsp -p filmcraft-edit && cargo test --locked -p filmcraft-vision --features face-tracking,download
 
       - name: Test Smart Reframe (fake detector seam)
-        run: cargo test --locked -p filmcraft-engine --features face-tracking,vision-download --lib smart_reframe
+        run: cargo test --locked -p filmcraft-engine --features face-tracking,vision-download,ai-providers --lib smart_reframe ai_providers ai_director

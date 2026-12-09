@@ -73,7 +73,7 @@ pub(crate) struct Proposal {
 }
 
 impl Proposal {
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({
             "id": self.id,
             "kind": self.kind,
@@ -101,7 +101,7 @@ fn keys(words: &[SeqWord]) -> Vec<String> {
     words.iter().map(|w| key(&w.text)).collect()
 }
 
-fn quote(words: &[SeqWord]) -> String {
+pub(crate) fn quote(words: &[SeqWord]) -> String {
     words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ")
 }
 
@@ -125,7 +125,7 @@ fn conf(base: f64, evidence_words: &[SeqWord]) -> f64 {
 
 /// Sentence ranges over word indices: terminal punctuation, a >1.2 s gap, or a
 /// speaker change ends a sentence.
-fn sentences(words: &[SeqWord]) -> Vec<std::ops::Range<usize>> {
+pub(crate) fn sentences(words: &[SeqWord]) -> Vec<std::ops::Range<usize>> {
     let mut out = Vec::new();
     let mut start = 0usize;
     for i in 0..words.len() {

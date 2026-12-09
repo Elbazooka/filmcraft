@@ -22,6 +22,10 @@ neural-voices = ["filmcraft-tts/kokoro", "speech-download"]
 face-tracking = ["filmcraft-vision/face-tracking"]
 # Vision-model downloads over HTTPS.
 vision-download = ["filmcraft-vision/download"]
+# Real-AI provider layer (spec §1/§2/§31): HTTPS calls to user-configured LLM/vision
+# APIs (Gemini, Groq, OpenRouter, Ollama, any OpenAI-compatible endpoint) with the
+# user's own key. Off by default and in wasm builds, like the download features.
+ai-providers = ["dep:ureq", "dep:rustls", "dep:rustls-rustcrypto"]
 
 [dependencies]
 # `control`: the agent settings saved in the preferences (`integrations`); no UI and no network, every target.
@@ -54,6 +58,10 @@ roxmltree = { workspace = true }
 chrono = { workspace = true }
 craft-docpath = { workspace = true }
 web-time = "1"
+# Same pure-Rust TLS stack as the model downloads (speech/vision crates).
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"], optional = true }
+rustls = { version = "0.23", default-features = false, optional = true }
+rustls-rustcrypto = { version = "0.0.2-alpha", optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 
 [dev-dependencies]

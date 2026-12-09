@@ -90,6 +90,15 @@ pub struct State {
     pub status: String,
     pub draft: Draft,
     pub draft_epoch: Option<u64>,
+    pub providers: Option<Value>,
+    pub provider_keys: BTreeMap<String, String>,
+    pub provider_models: BTreeMap<String, [String; 2]>,
+    pub provider_status: String,
+    pub ai_estimate: Option<Value>,
+    pub ai_proposals: Option<Value>,
+    pub ai_accepted: HashSet<String>,
+    pub ai_vision_estimate: Option<Value>,
+    pub ai_vision: Option<Value>,
 }
 
 fn load_draft(app: &mut FilmcraftApp) {
@@ -561,6 +570,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) {
             }
 
             // ---- mode, thresholds, project memory
+            providers_section(app, ui);
             heading(ui, "Mode and project memory");
             muted(
                 ui,
@@ -742,4 +752,484 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) {
             }
         });
     });
+}
+/// AI Providers section (spec §1/§2/§31): free-first LLM/vision APIs with the
+/// user's own key. Keys are typed into a masked field, sent once to
+/// `ai.providers.save` (never journaled), and never shown again — only presence.
+/// Free tiers that may train on content need the privacy acknowledgement switch
+/// before any send, including the connection test.
+fn providers_section(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
+    heading(ui, "AI Providers");
+    muted(
+        ui,
+        tl!("Real AI with your own key: Google AI Studio, Groq and OpenRouter free tiers, or local Ollama. The key is stored only in the app-data folder, never in the project. No key or quota out falls back to the local rule-based engines.")
+            .into(),
+    );
+    if Button::new(tl!("Refresh providers"))
+        .sizing(Sizing::FillWidth)
+        .automation_key("aiStudio.providers.refresh")
+        .show(ui)
+        .clicked()
+    {
+        refresh_providers(app);
+    }
+    let Some(providers) = app.ui.ai_studio.providers.clone() else {
+        muted(
+            ui,
+            tl!("Refresh to see configured providers and today's usage.").into(),
+        );
+        return;
+    };
+    if providers["networkSupport"] != json!(true) {
+        muted(ui, tl!("This build has no AI provider network support; the local rule-based engines still work.").into());
+    }
+    let configured: Vec<Value> = providers["providers"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let configured_ids: HashSet<String> = configured
+        .iter()
+        .filter_map(|p| p["id"].as_str().map(str::to_string))
+        .collect();
+    for preset in providers["presets"].as_array().cloned().unwrap_or_default() {
+        let preset_id = preset["id"].as_str().unwrap_or_default().to_string();
+        if configured_ids.contains(&preset_id) {
+            continue;
+        }
+        let label = format!(
+            "{} {}",
+            tl!("Add"),
+            preset["name"].as_str().unwrap_or_default()
+        );
+        if Button::new(label)
+            .sizing(Sizing::FillWidth)
+            .automation_key(format!("aiStudio.providers.add.{preset_id}"))
+            .show(ui)
+            .clicked()
+        {
+            match app
+                .session
+                .execute("ai.providers.save", json!({"preset": preset_id}))
+            {
+                Ok(_) => refresh_providers(app),
+                Err(e) => app.ui.ai_studio.provider_status = e.to_string(),
+            }
+        }
+    }
+    for provider in &configured {
+        let id = provider["id"].as_str().unwrap_or_default().to_string();
+        let usage = &provider["usageToday"];
+        line(
+            ui,
+            format!(
+                "{} · {} {} · {} {}",
+                provider["name"].as_str().unwrap_or_default(),
+                usage["requests"].as_u64().unwrap_or(0),
+                tl!("requests today"),
+                usage["inputTokens"].as_u64().unwrap_or(0)
+                    + usage["outputTokens"].as_u64().unwrap_or(0),
+                tl!("tokens"),
+            ),
+        );
+        let models = app
+            .ui
+            .ai_studio
+            .provider_models
+            .entry(id.clone())
+            .or_insert_with(|| {
+                [
+                    provider["models"]["director"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    provider["models"]["vision"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                ]
+            })
+            .clone();
+        let mut director_model = models[0].clone();
+        TextField::new(tl!("Director model"), Bind::bound(&mut director_model))
+            .sizing(Sizing::FillWidth)
+            .automation_key(format!("aiStudio.providers.directorModel.{id}"))
+            .show(ui);
+        let mut vision_model = models[1].clone();
+        TextField::new(tl!("Vision model"), Bind::bound(&mut vision_model))
+            .sizing(Sizing::FillWidth)
+            .automation_key(format!("aiStudio.providers.visionModel.{id}"))
+            .show(ui);
+        app.ui
+            .ai_studio
+            .provider_models
+            .insert(id.clone(), [director_model.clone(), vision_model.clone()]);
+        if Button::new(tl!("Save models"))
+            .automation_key(format!("aiStudio.providers.saveModels.{id}"))
+            .show(ui)
+            .clicked()
+        {
+            let params = json!({"provider": {"id": id.clone(), "models": {"director": director_model, "vision": vision_model}}});
+            match app.session.execute("ai.providers.save", params) {
+                Ok(_) => {
+                    app.ui.ai_studio.provider_status = tl!("Models saved.").into();
+                    refresh_providers(app);
+                }
+                Err(e) => app.ui.ai_studio.provider_status = e.to_string(),
+            }
+        }
+        if provider["keyOptional"] != json!(true) {
+            let mut key = app
+                .ui
+                .ai_studio
+                .provider_keys
+                .get(&id)
+                .cloned()
+                .unwrap_or_default();
+            TextField::new(tl!("API key"), Bind::bound(&mut key))
+                .masked()
+                .placeholder(if provider["hasKey"] == json!(true) {
+                    tl!("•••••••• (stored)")
+                } else {
+                    tl!("Paste API key")
+                })
+                .sizing(Sizing::FillWidth)
+                .automation_key(format!("aiStudio.providers.key.{id}"))
+                .show(ui);
+            app.ui
+                .ai_studio
+                .provider_keys
+                .insert(id.clone(), key.clone());
+            if Button::new(tl!("Save key"))
+                .automation_key(format!("aiStudio.providers.saveKey.{id}"))
+                .show(ui)
+                .clicked()
+            {
+                match app.session.execute(
+                    "ai.providers.save",
+                    json!({"provider": {"id": id.clone()}, "apiKey": key}),
+                ) {
+                    Ok(_) => {
+                        app.ui
+                            .ai_studio
+                            .provider_keys
+                            .insert(id.clone(), String::new());
+                        app.ui.ai_studio.provider_status =
+                            tl!("Key stored in the app-data folder. It will not be shown again.")
+                                .into();
+                        refresh_providers(app);
+                    }
+                    Err(e) => app.ui.ai_studio.provider_status = e.to_string(),
+                }
+            }
+        }
+        if provider["freeTierTrains"] == json!(true) {
+            muted(
+                ui,
+                tl!("⚠ This provider's free tier may use submitted content to train models. Do not send sensitive or unpublished material unknowingly.")
+                    .into(),
+            );
+            let mut acknowledged = provider["privacyAcknowledged"] == json!(true);
+            let before = acknowledged;
+            Switch::new(Bind::bound(&mut acknowledged))
+                .label(tl!("I understand — allow sending to this free tier"))
+                .automation_key(format!("aiStudio.providers.privacy.{id}"))
+                .show(ui);
+            if acknowledged != before {
+                match app.session.execute(
+                    "ai.providers.acknowledgePrivacy",
+                    json!({"id": id.clone(), "acknowledged": acknowledged}),
+                ) {
+                    Ok(_) => refresh_providers(app),
+                    Err(e) => app.ui.ai_studio.provider_status = e.to_string(),
+                }
+            }
+        }
+        if Button::new(tl!("Test connection"))
+            .automation_key(format!("aiStudio.providers.test.{id}"))
+            .show(ui)
+            .clicked()
+        {
+            match app
+                .session
+                .execute("ai.providers.test", json!({"id": id.clone()}))
+            {
+                Ok(r) => {
+                    app.ui.ai_studio.provider_status = if r["ok"] == json!(true) {
+                        format!(
+                            "{} {} ({})",
+                            tl!("Connected:"),
+                            r["model"].as_str().unwrap_or_default(),
+                            r["reply"].as_str().unwrap_or_default()
+                        )
+                    } else {
+                        format!(
+                            "{} {}",
+                            tl!("Test failed:"),
+                            r["detail"].as_str().unwrap_or_default()
+                        )
+                    };
+                    refresh_providers(app);
+                }
+                Err(e) => app.ui.ai_studio.provider_status = e.to_string(),
+            }
+        }
+        if Button::new(tl!("Delete provider"))
+            .automation_key(format!("aiStudio.providers.delete.{id}"))
+            .show(ui)
+            .clicked()
+        {
+            match app
+                .session
+                .execute("ai.providers.delete", json!({"id": id.clone()}))
+            {
+                Ok(_) => refresh_providers(app),
+                Err(e) => app.ui.ai_studio.provider_status = e.to_string(),
+            }
+        }
+        Divider::horizontal().show(ui);
+    }
+    if !app.ui.ai_studio.provider_status.is_empty() {
+        muted(ui, app.ui.ai_studio.provider_status.clone());
+    }
+
+    // ---- LLM director: estimate → send → accept per proposal → apply
+    heading(ui, "AI Director");
+    muted(ui, tl!("Meaning-based proposals from your configured model. Evidence is validated verbatim locally; nothing applies without your accept.").into());
+    if Button::new(tl!("Estimate AI director send"))
+        .sizing(Sizing::FillWidth)
+        .automation_key("aiStudio.aiDirector.estimate")
+        .show(ui)
+        .clicked()
+    {
+        match app
+            .session
+            .execute("director.aiPropose", json!({"estimateOnly": true}))
+        {
+            Ok(r) => app.ui.ai_studio.ai_estimate = Some(r),
+            Err(e) => app.ui.ai_studio.provider_status = e.to_string(),
+        }
+    }
+    if let Some(estimate) = app.ui.ai_studio.ai_estimate.clone() {
+        let est = &estimate["estimate"];
+        muted(
+            ui,
+            format!(
+                "{} {} · ~{} {} · {} {}",
+                est["requests"].as_u64().unwrap_or(1),
+                tl!("request(s)"),
+                est["approxInputTokens"].as_u64().unwrap_or(0),
+                tl!("input tokens (estimate)"),
+                estimate["sentences"].as_u64().unwrap_or(0),
+                tl!("sentences"),
+            ),
+        );
+        for step in est["providerChain"].as_array().cloned().unwrap_or_default() {
+            muted(
+                ui,
+                format!(
+                    "→ {} ({}){}{}",
+                    step["name"].as_str().unwrap_or_default(),
+                    step["model"].as_str().unwrap_or_default(),
+                    if step["hasKey"] == json!(true) {
+                        ""
+                    } else {
+                        " · no key"
+                    },
+                    if step["blockedByPrivacy"] == json!(true) {
+                        " · blocked: privacy not acknowledged"
+                    } else {
+                        ""
+                    },
+                ),
+            );
+        }
+        if Button::new(tl!("Send to AI director"))
+            .sizing(Sizing::FillWidth)
+            .automation_key("aiStudio.aiDirector.send")
+            .show(ui)
+            .clicked()
+        {
+            match app
+                .session
+                .execute("director.aiPropose", json!({"dryRun": true}))
+            {
+                Ok(r) => {
+                    app.ui.ai_studio.ai_accepted.clear();
+                    app.ui.ai_studio.provider_status = format!(
+                        "{} {} · {} {}",
+                        r["proposals"].as_array().map(|a| a.len()).unwrap_or(0),
+                        tl!("validated proposal(s) from"),
+                        r["providerName"].as_str().unwrap_or_default(),
+                        r["model"].as_str().unwrap_or_default(),
+                    );
+                    app.ui.ai_studio.ai_proposals = Some(r);
+                    refresh_providers(app);
+                }
+                Err(e) => app.ui.ai_studio.provider_status = e.to_string(),
+            }
+        }
+    }
+    if let Some(result) = app.ui.ai_studio.ai_proposals.clone() {
+        for prop in result["proposals"].as_array().cloned().unwrap_or_default() {
+            let id = prop["id"].as_str().unwrap_or_default().to_string();
+            let mut accepted = app.ui.ai_studio.ai_accepted.contains(&id);
+            Switch::new(Bind::bound(&mut accepted))
+                .label(format!(
+                    "[{}] {:.1}s · {}% {}",
+                    prop["kind"].as_str().unwrap_or_default(),
+                    prop["start"].as_f64().unwrap_or(0.0),
+                    (prop["confidence"].as_f64().unwrap_or(0.0) * 100.0).round(),
+                    tl!("(model-estimated)"),
+                ))
+                .automation_key(format!("aiStudio.aiDirector.accept.{id}"))
+                .show(ui);
+            if accepted {
+                app.ui.ai_studio.ai_accepted.insert(id);
+            } else {
+                app.ui.ai_studio.ai_accepted.remove(&id);
+            }
+            muted(
+                ui,
+                prop["evidence"].as_str().unwrap_or_default().to_string(),
+            );
+            for reason in prop["reasons"].as_array().cloned().unwrap_or_default() {
+                muted(ui, format!("• {}", reason.as_str().unwrap_or_default()));
+            }
+        }
+        for dropped in result["dropped"].as_array().cloned().unwrap_or_default() {
+            muted(
+                ui,
+                format!(
+                    "✗ {}: {}",
+                    dropped["kind"].as_str().unwrap_or_default(),
+                    dropped["dropped"].as_str().unwrap_or_default()
+                ),
+            );
+        }
+        if Button::new(tl!("Apply accepted AI proposals"))
+            .sizing(Sizing::FillWidth)
+            .automation_key("aiStudio.aiDirector.apply")
+            .show(ui)
+            .clicked()
+        {
+            let confirm: Vec<Value> = result["proposals"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|p| {
+                    app.ui
+                        .ai_studio
+                        .ai_accepted
+                        .contains(p["id"].as_str().unwrap_or_default())
+                })
+                .collect();
+            if confirm.is_empty() {
+                app.ui.ai_studio.provider_status =
+                    tl!("Tick Accept on the proposals to apply first.").into();
+            } else {
+                match app
+                    .session
+                    .execute("director.aiPropose", json!({"confirm": confirm}))
+                {
+                    Ok(r) => {
+                        app.ui.ai_studio.ai_accepted.clear();
+                        app.ui.ai_studio.ai_proposals = None;
+                        app.ui.ai_studio.provider_status = format!(
+                            "{} {} {}",
+                            tl!("Applied"),
+                            r["applied"].as_u64().unwrap_or(0),
+                            tl!("proposal(s) (one undo step).")
+                        );
+                        refresh(app);
+                    }
+                    Err(e) => app.ui.ai_studio.provider_status = e.to_string(),
+                }
+            }
+        }
+    }
+
+    // ---- Vision scene analysis: estimate → send → labelled report
+    heading(ui, "AI Scene Analysis");
+    muted(ui, tl!("Sampled frames go to your vision model; descriptions and continuity flags are labelled model-generated and never overwrite measured data.").into());
+    if Button::new(tl!("Estimate frame send"))
+        .sizing(Sizing::FillWidth)
+        .automation_key("aiStudio.aiVision.estimate")
+        .show(ui)
+        .clicked()
+    {
+        match app
+            .session
+            .execute("scene.aiAnalyze", json!({"estimateOnly": true}))
+        {
+            Ok(r) => {
+                app.ui.ai_studio.provider_status = format!(
+                    "{} {} · ~{} {}",
+                    r["frames"].as_u64().unwrap_or(0),
+                    tl!("frame(s)"),
+                    r["estimate"]["approxInputTokens"].as_u64().unwrap_or(0),
+                    tl!("input tokens (estimate)"),
+                );
+                app.ui.ai_studio.ai_vision_estimate = Some(r);
+            }
+            Err(e) => app.ui.ai_studio.provider_status = e.to_string(),
+        }
+    }
+    if app.ui.ai_studio.ai_vision_estimate.is_some()
+        && Button::new(tl!("Send frames to vision model"))
+            .sizing(Sizing::FillWidth)
+            .automation_key("aiStudio.aiVision.send")
+            .show(ui)
+            .clicked()
+    {
+        match app
+            .session
+            .execute("scene.aiAnalyze", json!({"dryRun": true}))
+        {
+            Ok(r) => {
+                app.ui.ai_studio.ai_vision = Some(r);
+                refresh_providers(app);
+            }
+            Err(e) => app.ui.ai_studio.provider_status = e.to_string(),
+        }
+    }
+    if let Some(vision) = app.ui.ai_studio.ai_vision.clone() {
+        for scene in vision["modelScenes"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+        {
+            line(
+                ui,
+                format!(
+                    "{:.1}s [{}] {}",
+                    scene["at"].as_f64().unwrap_or(0.0),
+                    scene["shotType"].as_str().unwrap_or_default(),
+                    scene["description"].as_str().unwrap_or_default(),
+                ),
+            );
+            for flag in scene["continuityFlags"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+            {
+                muted(
+                    ui,
+                    format!(
+                        "⚠ {} ({}): {}",
+                        flag["kind"].as_str().unwrap_or_default(),
+                        flag["severity"].as_str().unwrap_or_default(),
+                        flag["detail"].as_str().unwrap_or_default()
+                    ),
+                );
+            }
+        }
+    }
+}
+
+fn refresh_providers(app: &mut FilmcraftApp) {
+    match app.session.execute("ai.providers.list", json!({})) {
+        Ok(providers) => app.ui.ai_studio.providers = Some(providers),
+        Err(e) => app.ui.ai_studio.provider_status = e.to_string(),
+    }
 }

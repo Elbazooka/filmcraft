@@ -52,6 +52,18 @@ time. Whisper model files are approximately 146 MiB (tiny), 279 MiB (base) or
 925 MiB (small); YuNet is approximately 227 KiB. Their licences are recorded
 in the model catalogues and shown before download.
 
+## Decided and shipped: free-first provider layer (2026-12-09)
+
+The user approved connecting free APIs (Google AI Studio, Groq, OpenRouter,
+local Ollama) with his own key. Shipped as the provider layer in
+[`ai-providers.md`](ai-providers.md): LLM director (§2), vision scene analysis
+(§1/§22), embeddings routing (§16 groundwork). Nothing paid runs: providers
+are whatever the user configured, estimates precede sends, free-tier training
+use requires explicit acknowledgement, and quota exhaustion fails over or
+falls back to local rules. The sections below remain for capabilities still
+not shipped (generation, fact-checking, isolation, etc.) and for the paid-tier
+decision if free quotas ever stop being enough.
+
 ## External or GPU-backed capabilities not shipped
 
 ### §2 — LLM AI Director

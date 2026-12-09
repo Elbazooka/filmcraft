@@ -423,3 +423,43 @@
 	Rule-based continuity (v1): measured loudness/brightness jumps, caption style, scale, bed gaps, missing media, black gaps and the no-music guard. Appearance/clothing/environment need a vision model and are not claimed. Tick Accept only for fixes you reviewed.	استمرارية بالقواعد (v1): قفزات مستوى صوت وإضاءة مقاسة، ستايل كابشن، مقاس، فجوات خلفية، وسائط مفقودة، فجوات سودا، وحارس منع الموسيقى. المظهر والملابس والبيئة محتاجين نموذج رؤية ومش بندّعيهم. علّم قبول بس على الإصلاحات اللي راجعتها.
 	No continuity problems found.	مفيش مشاكل استمرارية.
 	Set an export PNG path first, then export the accepted candidate.	حدد مسار تصدير PNG الأول، وبعدين صدّر المرشح المقبول.
+	AI Providers	مزودو الذكاء الاصطناعي
+	AI Director	المخرج بالذكاء الاصطناعي
+	AI Scene Analysis	تحليل المشاهد بالذكاء الاصطناعي
+	(model-estimated)	(تقدير النموذج)
+	API key	مفتاح API
+	Applied	اتطبق
+	Apply accepted AI proposals	طبّق اقتراحات الذكاء الاصطناعي المقبولة
+	Connected:	متصل:
+	Delete provider	احذف المزود
+	Director model	موديل المخرج
+	Estimate AI director send	قدّر إرسال المخرج الذكي
+	Estimate frame send	قدّر إرسال الفريمات
+	I understand — allow sending to this free tier	أنا فاهم — اسمح بالإرسال للطبقة المجانية دي
+	Key stored in the app-data folder. It will not be shown again.	المفتاح اتخزن في مجلد بيانات البرنامج. مش هيظهر تاني.
+	Meaning-based proposals from your configured model. Evidence is validated verbatim locally; nothing applies without your accept.	اقتراحات مبنية على المعنى من الموديل اللي ظبطته. الدليل بيتحقق حرفيًا محليًا؛ ومفيش حاجة بتتطبق من غير قبولك.
+	Models saved.	الموديلات اتحفظت.
+	Paste API key	الصق مفتاح API
+	Real AI with your own key: Google AI Studio, Groq and OpenRouter free tiers, or local Ollama. The key is stored only in the app-data folder, never in the project. No key or quota out falls back to the local rule-based engines.	ذكاء اصطناعي حقيقي بمفتاحك: طبقات Google AI Studio وGroq وOpenRouter المجانية، أو Ollama لوكل. المفتاح بيتخزن في مجلد بيانات البرنامج بس، ومش في المشروع أبدًا. مفيش مفتاح أو الحصة خلصت = رجوع للمحركات المحلية بالقواعد.
+	Refresh providers	حدّث المزودين
+	Refresh to see configured providers and today's usage.	حدّث عشان تشوف المزودين المتظبطين واستهلاك النهاردة.
+	Sampled frames go to your vision model; descriptions and continuity flags are labelled model-generated and never overwrite measured data.	فريمات مختارة بتروح لموديل الرؤية بتاعك؛ الوصف وأعلام الاستمرارية متعلّمة إنها مولّدة من النموذج ومش بتمسح البيانات المقاسة أبدًا.
+	Save key	احفظ المفتاح
+	Save models	احفظ الموديلات
+	Send frames to vision model	ابعت الفريمات لموديل الرؤية
+	Send to AI director	ابعت للمخرج الذكي
+	Test connection	اختبر الاتصال
+	Test failed:	الاختبار فشل:
+	This build has no AI provider network support; the local rule-based engines still work.	النسخة دي مفيهاش دعم شبكة لمزودي الذكاء الاصطناعي؛ المحركات المحلية بالقواعد شغالة.
+	Vision model	موديل الرؤية
+	frame(s)	فريم
+	input tokens (estimate)	توكن إدخال (تقدير)
+	proposal(s) (one undo step).	اقتراح (خطوة تراجع واحدة).
+	request(s)	طلب
+	requests today	طلب النهاردة
+	sentences	جملة
+	tokens	توكن
+	validated proposal(s) from	اقتراح متحقق منه من
+	•••••••• (stored)	•••••••• (متخزن)
+	⚠ This provider's free tier may use submitted content to train models. Do not send sensitive or unpublished material unknowingly.	⚠ الطبقة المجانية للمزود ده ممكن تستخدم المحتوى المبعوت في تدريب موديلاتها. متبعتش محتوى حساس أو لسه متنشرش من غير ما تبقى عارف.
+	Add	ضيف

@@ -3677,10 +3677,13 @@ dependencies = [
  "log",
  "rayon",
  "roxmltree",
+ "rustls",
+ "rustls-rustcrypto",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "ureq",
  "web-time",
 ]
 

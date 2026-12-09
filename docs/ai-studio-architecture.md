@@ -224,15 +224,26 @@ objects after generation.
 ### Network use today
 
 Network access is needed to download the Windows artifact and, only after user
-confirmation, model files from their pinned sources. The AI features do not
-upload footage, narration, transcripts or project files for inference.
+confirmation, model files from their pinned sources. The local AI features do
+not upload footage, narration, transcripts or project files for inference.
 
-### Not implemented
+### Real-AI provider layer (user-approved 2026-12-09)
 
-No provider abstraction for LLM/vision/generation APIs exists yet. Adding one
-requires a separate design for credentials, data sent, retention, per-project
-approval, cost display, failure handling and offline fallback. It must not be
-bolted onto a dialog as an unlabelled network call.
+`crates/engine/src/ai_providers.rs` + `ai_director.rs` (see
+[`ai-providers.md`](ai-providers.md)): user-configured LLM/vision APIs — Google
+AI Studio (Gemini), Groq, OpenRouter, local Ollama, any OpenAI-compatible
+endpoint — behind the `ai-providers` cargo feature. Keys live only in a
+restricted-permissions file in the app-data folder (no OS credential-store
+dependency in the stack yet), never in project files, results, journal or logs.
+Free tiers that may train on content require a one-time privacy
+acknowledgement before any send; estimates precede batch sends; usage is
+counted locally per provider per day; 429/quota fails over automatically.
+`director.aiPropose` validates model output locally (verbatim evidence,
+numbers as spoken, empty quote source, confidence capped and labelled
+model-estimated, Assisted only); `scene.aiAnalyze` labels model descriptions
+and continuity flags as model-generated beside untouched measured data. No
+key/offline/quota-out falls back to the rule-based engines with a plain named
+failure. Generation APIs (image/video) remain unimplemented.
 
 ## Privacy and offline behaviour
 
@@ -246,9 +257,8 @@ bolted onto a dialog as an unlabelled network call.
   `user-provided (licence not recorded — verify before publishing)` unless the
   project has stronger recorded provenance.
 - Rejected proposal IDs are session-only and are not stored in the project.
-- API keys, if a future provider is approved, must use the platform credential
-  store or an approved secure flow; they must not be written into project
-  files, docs or logs.
+- API keys live only in the restricted app-data keys file; they are never
+  written into project files, docs, results, the session journal or logs.
 
 ## Performance and resource behaviour
 
