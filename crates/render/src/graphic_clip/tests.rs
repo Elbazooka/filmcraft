@@ -528,3 +528,63 @@ fn style_runs_that_own_no_glyph_cost_no_colour_group() {
     assert!(t.elapsed() < std::time::Duration::from_secs(15), "{:?}", t.elapsed());
     assert!(ink_box(&img).is_some(), "the letter is still drawn");
 }
+
+fn path_layer(points: Vec<[f32; 2]>, breaks: &str, closed: bool) -> EffectInstance {
+    let mut e = new_shape_layer(3, Vec2::new(200.0, 150.0), Vec2::new(0.0, 0.0), points);
+    set(&mut e, "fill_color", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
+    set(&mut e, "path_closed", ParamValue::Bool(closed));
+    set(&mut e, "path_breaks", ParamValue::Text(breaks.into()));
+    e
+}
+
+fn render_one(e: EffectInstance) -> Image {
+    let mut img = Image::new(400, 300);
+    render_graphic_layers(&[e], Tick::ZERO, (400, 300), &Affine::IDENTITY, &mut img);
+    img
+}
+
+#[test]
+fn multi_subpath_shape_hole_stays_transparent() {
+    // Outer ring (positive screen winding) + oppositely wound hole, as the
+    // map generator emits for countries with holes.
+    let e = path_layer(vec![[-80.0, -60.0], [80.0, -60.0], [80.0, 60.0], [-80.0, 60.0], [-30.0, -25.0], [-30.0, 25.0], [30.0, 25.0], [30.0, -25.0]], "4", true);
+    let img = render_one(e);
+    assert!(img.get(200, 150)[3] < 0.1, "hole centre transparent");
+    assert!(img.get(140, 150)[3] > 0.5, "land between hole and edge filled");
+    assert!(img.get(200, 60)[3] < 0.1, "outside transparent");
+}
+
+#[test]
+fn open_dashed_route_strokes_centreline_with_gaps() {
+    let mut e = path_layer(vec![[-150.0, 0.0], [150.0, 0.0]], "", false);
+    set(&mut e, "fill", ParamValue::Bool(false));
+    set(&mut e, "stroke", ParamValue::Bool(true));
+    set(&mut e, "stroke_color", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
+    set(&mut e, "stroke_width", ParamValue::Float(8.0));
+    set(&mut e, "stroke_type", ParamValue::Choice(1));
+    set(&mut e, "stroke_dash", ParamValue::Float(30.0));
+    set(&mut e, "stroke_gap", ParamValue::Float(30.0));
+    let img = render_one(e.clone());
+    assert!(img.get(65, 150)[3] > 0.5, "first dash visible");
+    assert!(img.get(95, 150)[3] < 0.1, "gap transparent");
+    assert!(img.get(125, 150)[3] > 0.5, "second dash visible");
+    assert!(img.get(65, 190)[3] < 0.1, "open path interior is not filled");
+    // Offset shifts the pattern along the path.
+    set(&mut e, "stroke_offset", ParamValue::Float(30.0));
+    let img = render_one(e);
+    assert!(img.get(65, 150)[3] < 0.1, "offset moves the gap onto the old dash");
+    assert!(img.get(95, 150)[3] > 0.5, "offset moves a dash onto the old gap");
+}
+
+#[test]
+fn open_solid_route_is_a_centreline() {
+    let mut e = path_layer(vec![[-150.0, 40.0], [0.0, -40.0], [150.0, 40.0]], "", false);
+    set(&mut e, "fill", ParamValue::Bool(false));
+    set(&mut e, "stroke", ParamValue::Bool(true));
+    set(&mut e, "stroke_color", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
+    set(&mut e, "stroke_width", ParamValue::Float(6.0));
+    set(&mut e, "stroke_type", ParamValue::Choice(1));
+    let img = render_one(e);
+    assert!(img.get(200, 110)[3] > 0.5, "apex stroked");
+    assert!(img.get(200, 180)[3] < 0.1, "below the open polyline stays empty");
+}

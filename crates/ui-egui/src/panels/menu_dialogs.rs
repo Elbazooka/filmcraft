@@ -34,6 +34,7 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "transcript.findDuplicates" => (tl!("Find Repeated Speech"), "findDuplicates", tl!("Remove Accepted")),
         "captions.kinetic" => (tl!("Kinetic Captions"), "kineticCaptions", tl!("Apply Kinetic Style")),
         "graphics.infographic" => (tl!("Infographic"), "infographic", tl!("Add Infographic")),
+        "graphics.map" => (tl!("Map"), "map", tl!("Add Map")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -65,6 +66,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "transcript.findDuplicates" => "transcript.findDuplicates",
         "captions.kinetic" => "captions.kinetic",
         "graphics.infographic" => "graphics.infographic",
+        "graphics.map" => "graphics.map",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -225,6 +227,19 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             }
             (values, Value::Null)
         }
+        "graphics.map" => (
+            // Example framing only (Egypt highlighted, Cairo→Alexandria route):
+            // places resolve through the Natural Earth gazetteer, replace freely.
+            json!({
+                "region": "egypt", "title": "مصر", "highlight": "EGY",
+                "pin1": "Cairo", "pin2": "Alexandria",
+                "routeFrom": "Cairo", "routeTo": "Alexandria",
+                "style": "dark", "zoomTo": "highlight", "labels": true,
+                "rtl": true, "modernBordersNote": true,
+                "seconds": 8.0, "animateSeconds": 2.2, "preview": true,
+            }),
+            Value::Null,
+        ),
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
         "transcript.removeFillers" => (json!({"preview":true,"includeReview":false}), Value::Null),
         "transcript.findDuplicates" => {
@@ -664,6 +679,56 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
             ]);
             rows
         }
+        "graphics.map" => vec![
+            choice(
+                "region",
+                tl!("Region"),
+                &[
+                    ("egypt", tl!("Egypt (مصر)")),
+                    ("arab", tl!("Arab world (الوطن العربي)")),
+                    ("middleEast", tl!("Middle East (الشرق الأوسط)")),
+                    ("world", tl!("World (العالم)")),
+                ],
+                true,
+            ),
+            text("title", tl!("Title (العنوان)")),
+            text("highlight", tl!("Highlight country (code or name, e.g. EGY / مصر)")),
+            text("pin1", tl!("Pin 1 (gazetteer place, e.g. Cairo / القاهرة)")),
+            text("pin2", tl!("Pin 2 (optional)")),
+            text("routeFrom", tl!("Route from (optional)")),
+            text("routeTo", tl!("Route to (optional)")),
+            choice(
+                "style",
+                tl!("Style"),
+                &[("dark", tl!("Dark (داكن)")), ("parchment", tl!("Parchment (ورقي)")), ("minimal", tl!("Minimal (بسيط)"))],
+                true,
+            ),
+            choice(
+                "zoomTo",
+                tl!("Camera zoom to"),
+                &[
+                    ("highlight", tl!("Highlighted country")),
+                    ("route", tl!("Route")),
+                    ("pins", tl!("Pins")),
+                    ("none", tl!("No zoom")),
+                ],
+                true,
+            ),
+            check("labels", tl!("Arabic country labels")),
+            check("rtl", tl!("Right-to-left labels (Arabic)")),
+            check("modernBordersNote", tl!("Show modern-borders note on the map")),
+            Param::number("seconds", tl!("Clip duration"), 8.0, 0.5, 1).bounds(Some(3.0), Some(60.0)).unit(UnitKind::Seconds),
+            Param::number("animateSeconds", tl!("Animation duration"), 2.2, 0.1, 1).bounds(Some(0.4), Some(12.0)).unit(UnitKind::Seconds),
+            check("preview", tl!("Preview only (don't add yet)")),
+            Param::custom("mapNote", "", |ui, _, _| {
+                Text::new(tl!(
+                    "Offline Natural Earth data (public domain) — modern boundaries, not a historical map. Pins and routes use the built-in gazetteer of Arab capitals/major cities; the route is a schematic connector, not a road or flight path. The result is ordinary editable layers (one undo step)."
+                ))
+                .shade(Shade::Muted)
+                .show(ui)
+            })
+            .full_width(),
+        ],
         "sequence.normalizeMixTrack" => {
             vec![Param::number("db", tl!("Normalize Mix Track to"), 0.0, 1.0, 1).bounds(Some(-96.0), Some(24.0)).unit(UnitKind::Decibels)]
         }
@@ -1148,6 +1213,50 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
         }
         app.ui.status =
             format!("Infographic added: {} ({} layers, one undo step).", result["name"].as_str().unwrap_or_default(), result["layers"].as_u64().unwrap_or(0));
+        return Ok(None);
+    }
+    if command == "graphics.map" {
+        // Assemble pins/route from the text fields; empty fields are skipped.
+        // Preview builds and reports without placing anything (§26).
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        if let Some(m) = p.as_object_mut() {
+            m.remove("preview");
+            let mut pins = Vec::new();
+            for key in ["pin1", "pin2"] {
+                if let Some(v) = m.remove(key).and_then(|v| v.as_str().map(str::to_string)) {
+                    if !v.trim().is_empty() {
+                        pins.push(json!(v.trim()));
+                    }
+                }
+            }
+            if !pins.is_empty() {
+                m.insert("pins".into(), Value::Array(pins));
+            }
+            let from = m.remove("routeFrom").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            let to = m.remove("routeTo").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            if !from.trim().is_empty() && !to.trim().is_empty() {
+                m.insert("route".into(), json!({"from": from.trim(), "to": to.trim()}));
+            }
+            if preview {
+                m.insert("dryRun".into(), json!(true));
+            }
+        }
+        let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
+        if preview {
+            return Ok(Some(format!(
+                "{} layer(s), {} countries, highlight {}. {}. Uncheck Preview and click Add Map.",
+                result["layers"].as_u64().unwrap_or(0),
+                result["countriesDrawn"].as_u64().unwrap_or(0),
+                result["highlight"].as_array().into_iter().flatten().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(", "),
+                result["modernBordersWarning"].as_str().unwrap_or_default(),
+            )));
+        }
+        app.ui.status = format!(
+            "Map added: {} ({} layers, one undo step). {}",
+            result["name"].as_str().unwrap_or_default(),
+            result["layers"].as_u64().unwrap_or(0),
+            result["modernBordersWarning"].as_str().unwrap_or_default(),
+        );
         return Ok(None);
     }
     let result = app.session.execute(command, p).map_err(|e| e.to_string())?;

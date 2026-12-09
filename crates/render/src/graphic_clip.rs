@@ -148,7 +148,24 @@ pub fn shape_path(s: &ShapeProps) -> filmcraft_text::Path {
                 .collect();
             filmcraft_text::Path::polygon(&pts)
         }
-        3 if s.points.len() >= 3 => filmcraft_text::Path::polygon(&s.points.iter().map(|p| (p[0], p[1])).collect::<Vec<_>>()),
+        3 if s.points.len() >= 2 => {
+            // One contour per subpath (multi-polygon countries and their holes);
+            // the fill's non-zero winding makes oppositely-wound holes cut out.
+            let mut p = filmcraft_text::Path::new();
+            let mut start = 0usize;
+            for end in s.path_breaks.iter().copied().chain(std::iter::once(s.points.len())) {
+                let end = end.clamp(start, s.points.len());
+                if end - start >= 2 {
+                    p.move_to(s.points[start][0], s.points[start][1]);
+                    for q in &s.points[start + 1..end] {
+                        p.line_to(q[0], q[1]);
+                    }
+                    p.close();
+                }
+                start = end;
+            }
+            p
+        }
         _ => filmcraft_text::Path::round_rect(-w, -h, w, h, s.corner_radius),
     }
 }
@@ -328,6 +345,9 @@ struct StrokeCoverage<'a> {
     origin: (i32, i32),
     scale: f32,
     filled: bool,
+    /// Shape outline in device pixels, for centreline strokes (open paths and dashes).
+    path: Option<&'a filmcraft_text::Path>,
+    path_closed: bool,
 }
 
 struct StrokeGroup {
@@ -342,7 +362,75 @@ struct StrokePlan {
 }
 
 impl StrokeCoverage<'_> {
+    /// Stroke along the shape outline's centreline: open paths (routes) and dashed
+    /// strokes. Dash/gap/offset are layer pixels scaled to device pixels; the pattern
+    /// restarts at each subpath. Round caps/joins fall out of the capsule distance.
+    fn centreline_mask(&self, stroke: &StrokeStyle) -> Mask {
+        let mut m = Mask::new(self.cover.w, self.cover.h);
+        let Some(path) = self.path else { return m };
+        let radius = (stroke.width * self.scale / 2.0).max(0.05);
+        let dash = stroke.dash * self.scale;
+        let gap = stroke.gap * self.scale;
+        let offset = stroke.offset * self.scale;
+        let draw_capsule = |m: &mut Mask, a: (f32, f32), b: (f32, f32)| {
+            let (ox, oy) = (self.origin.0 as f32, self.origin.1 as f32);
+            let x0 = ((a.0.min(b.0) - radius - 1.0 - ox).floor() as i32).clamp(0, m.w as i32);
+            let x1 = ((a.0.max(b.0) + radius + 1.0 - ox).ceil() as i32).clamp(0, m.w as i32);
+            let y0 = ((a.1.min(b.1) - radius - 1.0 - oy).floor() as i32).clamp(0, m.h as i32);
+            let y1 = ((a.1.max(b.1) + radius + 1.0 - oy).ceil() as i32).clamp(0, m.h as i32);
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let len2 = dx * dx + dy * dy;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let p = (ox + x as f32 + 0.5, oy + y as f32 + 0.5);
+                    let t = if len2 > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+                    let d = (p.0 - (a.0 + dx * t)).hypot(p.1 - (a.1 + dy * t));
+                    let cov = (radius + 0.5 - d).clamp(0.0, 1.0);
+                    let cell = &mut m.a[y as usize * m.w + x as usize];
+                    *cell = cell.max(cov);
+                }
+            }
+        };
+        for contour in &path.contours {
+            if contour.len() < 2 {
+                continue;
+            }
+            let mut segs: Vec<((f32, f32), (f32, f32))> = contour.windows(2).map(|w| (w[0], w[1])).collect();
+            if self.path_closed && contour.first() != contour.last() {
+                segs.push((*contour.last().unwrap(), *contour.first().unwrap()));
+            }
+            let mut arc = 0.0f32;
+            for (a, b) in segs {
+                let len = (b.0 - a.0).hypot(b.1 - a.1);
+                if len <= 0.0 {
+                    continue;
+                }
+                if dash <= 0.0 || gap <= 0.0 {
+                    draw_capsule(&mut m, a, b);
+                } else {
+                    // Visible where ((distance + offset) mod (dash+gap)) < dash.
+                    let period = dash + gap;
+                    let mut done = 0.0f32;
+                    while done < len {
+                        let phase = (arc + done + offset).rem_euclid(period);
+                        let run = if phase < dash { (dash - phase).min(len - done) } else { (period - phase).min(len - done) };
+                        if phase < dash && run > 0.0 {
+                            let at = |d: f32| (a.0 + (b.0 - a.0) * d / len, a.1 + (b.1 - a.1) * d / len);
+                            draw_capsule(&mut m, at(done), at(done + run));
+                        }
+                        done += run.max(0.001);
+                    }
+                }
+                arc += len;
+            }
+        }
+        m
+    }
+
     fn mask(&self, source: &Mask, stroke: &StrokeStyle) -> Mask {
+        if self.text.is_none() && self.path.is_some() && (stroke.dash > 0.0 || !self.path_closed) {
+            return self.centreline_mask(stroke);
+        }
         let mut sm = mask::stroke(source, stroke.width * self.scale, stroke_kind(stroke.kind));
         // Outer coverage includes the glyph for a seamless fill. With Fill off, retain only
         // the ring outside all glyphs, including neighbours with another stroke colour.
@@ -510,7 +598,20 @@ pub fn raster_layer(spec: &LayerSpec, m: &Xform, cw: usize, ch: usize) -> Option
     if let Some(p) = &shape {
         fill_into(p, &mut cover, -x0 as f32, -y0 as f32);
     }
-    let stroke_cover = StrokeCoverage { cover: &cover, text: text.as_deref(), transform: m, origin: (x0, y0), scale: s, filled: ap.fill.is_some() };
+    let path_closed = match &spec.content {
+        LayerContent::Shape(sh) => sh.path_closed,
+        LayerContent::Text(_) => true,
+    };
+    let stroke_cover = StrokeCoverage {
+        cover: &cover,
+        text: text.as_deref(),
+        transform: m,
+        origin: (x0, y0),
+        scale: s,
+        filled: ap.fill.is_some(),
+        path: shape.as_ref(),
+        path_closed,
+    };
     let strokes: Vec<_> = ap.strokes.iter().map(|stroke| stroke_cover.prepare(stroke)).collect();
     let outer = |k: u32| k != 1 && k != 2;
     let bg = ap.background.map(|(c, pad, r)| {

@@ -109,10 +109,16 @@ fn appearance() -> Vec<ParamDef> {
         co("stroke_color", "Stroke Color", [0.0, 0.0, 0.0, 1.0], A),
         fl("stroke_width", "Stroke Width", 4.0, (0.0, 1000.0), (0.0, 100.0), "", A),
         chc("stroke_type", "Stroke Type", STROKE_OPTS, 0, A),
+        fl("stroke_dash", "Stroke Dash", 0.0, (0.0, 1000.0), (0.0, 100.0), "", A),
+        fl("stroke_gap", "Stroke Gap", 0.0, (0.0, 1000.0), (0.0, 100.0), "", A),
+        fl("stroke_offset", "Stroke Offset", 0.0, (-1000.0, 1000.0), (-100.0, 100.0), "", A),
         bo("stroke2", "Stroke 2", false, A),
         co("stroke2_color", "Stroke 2 Color", [1.0, 0.85, 0.2, 1.0], A),
         fl("stroke2_width", "Stroke 2 Width", 10.0, (0.0, 1000.0), (0.0, 100.0), "", A),
         chc("stroke2_type", "Stroke 2 Type", STROKE_OPTS, 0, A),
+        fl("stroke2_dash", "Stroke 2 Dash", 0.0, (0.0, 1000.0), (0.0, 100.0), "", A),
+        fl("stroke2_gap", "Stroke 2 Gap", 0.0, (0.0, 1000.0), (0.0, 100.0), "", A),
+        fl("stroke2_offset", "Stroke 2 Offset", 0.0, (-1000.0, 1000.0), (-100.0, 100.0), "", A),
         bo("background", "Background", false, A),
         co("background_color", "Background Color", [0.0, 0.0, 0.0, 1.0], A),
         fl("background_opacity", "Background Opacity", 75.0, (0.0, 100.0), (0.0, 100.0), "%", A),
@@ -193,7 +199,12 @@ pub(crate) fn layer_defs() -> Vec<EffectDef> {
                 p("arc_start", "Arc Start", ParamKind::Angle, ParamValue::Float(0.0), true, S),
                 p("arc_end", "Arc End", ParamKind::Angle, ParamValue::Float(360.0), true, S),
                 fl("arc_inner", "Arc Inner Radius", 0.0, (0.0, 100.0), (0.0, 95.0), "%", S),
-                p("points", "Path Points", ParamKind::Curve { hue: false }, ParamValue::Curve(vec![]), false, S),
+                // Path points are layer pixels. Keyframes hold (route draw-on steps through
+                // progressively longer point lists); `path_breaks` holds comma-separated
+                // point indices where a new subpath (country polygon / hole) starts.
+                p("points", "Path Points", ParamKind::Curve { hue: false }, ParamValue::Curve(vec![]), true, S),
+                bo("path_closed", "Close Path", true, S),
+                tx("path_breaks", "Path Subpath Breaks", "", false, S),
             ],
         ),
     ]
@@ -239,6 +250,12 @@ pub struct StrokeStyle {
     pub width: f32,
     /// 0 outer, 1 centre, 2 inner.
     pub kind: u32,
+    /// Dash length in layer pixels (0 = solid). Dashed strokes are drawn on the path
+    /// centreline; `gap` is the space between dashes and `offset` shifts the pattern
+    /// along the path (animating it marches the dashes).
+    pub dash: f32,
+    pub gap: f32,
+    pub offset: f32,
 }
 
 impl StrokeStyle {
@@ -254,6 +271,10 @@ impl StrokeStyle {
             color: color.unwrap_or(self.color),
             width: width.filter(|v| v.is_finite()).map_or(self.width, |v| v.clamp(0.0, 1000.0)),
             kind: kind.filter(|v| *v <= 2).unwrap_or(self.kind),
+            // Per-character runs have no dash override; they inherit the layer's.
+            dash: self.dash,
+            gap: self.gap,
+            offset: self.offset,
         }
     }
 }
@@ -320,8 +341,14 @@ pub struct ShapeProps {
     pub arc_end: f32,
     /// Ellipse arc inner radius as a fraction of the outer (0 = pie sector, > 0 = ring).
     pub arc_inner: f32,
-    /// Path vertices in layer pixels (shape 3), closed.
+    /// Path vertices in layer pixels (shape 3).
     pub points: Vec<[f32; 2]>,
+    /// Whether each subpath closes back to its first vertex. Open paths (routes) stroke
+    /// along the centreline instead of around a filled area.
+    pub path_closed: bool,
+    /// Point indices where a new subpath starts (multi-polygon countries, holes).
+    /// Sorted, unique, each in `1..points.len()`.
+    pub path_breaks: Vec<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -375,6 +402,16 @@ fn vv(e: &EffectInstance, id: &str, t: Tick) -> Vec2 {
     val(e, id, t).as_vec2().unwrap_or_default()
 }
 
+/// Parse `path_breaks` ("12,40,87"): sorted unique subpath start indices inside the
+/// point list. Anything unparseable or out of range is dropped, never an error — a
+/// hand-edited project file degrades to fewer subpaths instead of failing to open.
+fn parse_path_breaks(s: &str, points: usize) -> Vec<usize> {
+    let mut v: Vec<usize> = s.split(',').filter_map(|p| p.trim().parse::<usize>().ok()).filter(|&i| i > 0 && i < points).collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
 /// Largest shadow distance, size or blur, in layer pixels (the parameters' range).
 const MAX_SHADOW_PX: f32 = 1000.0;
 
@@ -409,6 +446,9 @@ pub fn eval_layer(e: &EffectInstance, t: Tick, frame: (u32, u32)) -> Option<Laye
         }),
         SHAPE_LAYER => {
             let sz = vv(e, "size", t);
+            let points: Vec<[f32; 2]> =
+                val(e, "points", t).as_curve().map(<[_]>::to_vec).unwrap_or_default().into_iter().filter(|p| p.iter().all(|v| v.is_finite())).collect();
+            let path_breaks = parse_path_breaks(&ss(e, "path_breaks", t), points.len());
             LayerContent::Shape(ShapeProps {
                 shape: ch(e, "shape", t),
                 size: (sz.x.max(0.0) as f32, sz.y.max(0.0) as f32),
@@ -417,14 +457,32 @@ pub fn eval_layer(e: &EffectInstance, t: Tick, frame: (u32, u32)) -> Option<Laye
                 arc_start: ff(e, "arc_start", t),
                 arc_end: ff(e, "arc_end", t),
                 arc_inner: (ff(e, "arc_inner", t) / 100.0).clamp(0.0, 1.0),
-                points: val(e, "points", t).as_curve().map(<[_]>::to_vec).unwrap_or_default(),
+                points,
+                path_closed: bb(e, "path_closed", t),
+                path_breaks,
             })
         }
         _ => return None,
     };
     let mut strokes = Vec::new();
-    for (on, c, w, k) in [("stroke", "stroke_color", "stroke_width", "stroke_type"), ("stroke2", "stroke2_color", "stroke2_width", "stroke2_type")] {
-        let style = StrokeStyle { enabled: bb(e, on, t), color: cc(e, c, t), width: ff(e, w, t).clamp(0.0, 1000.0), kind: ch(e, k, t) };
+    for (on, c, w, k, dash, gap, offset) in [
+        ("stroke", "stroke_color", "stroke_width", "stroke_type", "stroke_dash", "stroke_gap", "stroke_offset"),
+        ("stroke2", "stroke2_color", "stroke2_width", "stroke2_type", "stroke2_dash", "stroke2_gap", "stroke2_offset"),
+    ] {
+        let clamp_px = |id: &str| {
+            let v = ff(e, id, t);
+            if v.is_finite() { v.clamp(0.0, 1000.0) } else { 0.0 }
+        };
+        let off = ff(e, offset, t);
+        let style = StrokeStyle {
+            enabled: bb(e, on, t),
+            color: cc(e, c, t),
+            width: ff(e, w, t).clamp(0.0, 1000.0),
+            kind: ch(e, k, t),
+            dash: clamp_px(dash),
+            gap: clamp_px(gap),
+            offset: if off.is_finite() { off.clamp(-1000.0, 1000.0) } else { 0.0 },
+        };
         let runs: Vec<_> = match &content {
             LayerContent::Text(text) => text.runs.iter().map(|(_, s)| style.with_char_style(s, on == "stroke2")).collect(),
             LayerContent::Shape(_) => Vec::new(),
@@ -535,7 +593,22 @@ pub fn new_vertical_text_layer(text: &str, position: Vec2, size: f64) -> EffectI
 /// Reset a layer's parameters to their defaults, keeping its content (name, text, shape kind,
 /// geometry and path) — Graphics ▸ Reset All Parameters.
 pub fn reset_layer_params(e: &mut EffectInstance) {
-    const KEEP: &[&str] = &["name", "text", "shape", "size", "sides", "points", "vertical", "box_width", "box_height", "arc_start", "arc_end", "arc_inner"];
+    const KEEP: &[&str] = &[
+        "name",
+        "text",
+        "shape",
+        "size",
+        "sides",
+        "points",
+        "path_closed",
+        "path_breaks",
+        "vertical",
+        "box_width",
+        "box_height",
+        "arc_start",
+        "arc_end",
+        "arc_inner",
+    ];
     let Some(def) = crate::effect::find_effect(&e.effect) else { return };
     let mut fresh = def.instance();
     for k in KEEP {

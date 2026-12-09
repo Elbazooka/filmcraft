@@ -325,6 +325,48 @@ The ring uses ellipse arc parameters on shape layers: `arc_start` / `arc_end` (d
 0) are the whole ellipse. Template controls also gained a `number` kind: typed numeric
 entry for a float parameter whose exact value matters, clamped by `min`/`max` like a slider.
 
+## Maps
+
+Graphics ▸ Map… (`graphics.map`) builds an animated map graphic from **Natural Earth**
+Admin 0 country polygons. Data handling: the bundled file
+`crates/engine/data/ne_50m_admin_0_countries_simplified.geojson` is a simplified
+derivative of the public-domain Natural Earth 1:50m countries set (v5.1.2) — only the
+code, English/Arabic names, label point, continent and subregion properties are kept,
+ring coordinates are Douglas–Peucker simplified at 0.025° and rounded to 3 decimals,
+giving 242 features / 46,302 points / 828,998 bytes. At under 1 MB it is embedded in
+the binary, so maps work fully offline with no download, account, API key or cost;
+provenance and hashes are recorded in the file's `.attribution` sidecar and
+`ATTRIBUTION.md`. OpenStreetMap tiles are deliberately not used (tile usage policy).
+**Boundaries are modern Natural Earth boundaries and must never be presented as a
+historical map** — the generated graphic carries that note by default
+(`modernBordersNote`), and the dialog and preview repeat it.
+
+Region presets frame Egypt, the Arab world, the Middle East or the world; `bbox`
+gives a custom view (`[west, south, east, north]`, no antimeridian crossing).
+Projection is Web Mercator. Countries are drawn as ordinary editable shape layers
+(one combined dim layer, highlighted countries in gold on top, multi-polygon
+countries and holes as subpaths), with a graticule, Arabic country labels at the
+Natural Earth label points (Noto Sans Arabic; the map itself is never mirrored for
+RTL — east stays east), place pins with labels, an animated route line, and a
+camera zoom to the highlighted country, route or pins baked into ordinary
+position/scale keyframes. Styles: dark, parchment, minimal, with optional accent /
+land / water colours.
+
+Place names and coordinates are never invented: pins and route endpoints resolve
+through a built-in gazetteer of Arab capitals and major cities whose coordinates
+come from Natural Earth populated places (English or Arabic names both work), or
+the user passes `{"name", "lon", "lat"}` with their own validated coordinates.
+Unknown places, unknown countries and out-of-range coordinates are refused. The
+route is a schematic great-circle connector drawn on over time — not a road or
+flight path — and the reported `distanceKm` is the computed straight-line
+distance. `dryRun: true` builds and reports layers, countries drawn, resolved
+pins/route, zoom and final texts without placing anything; applying is one undo
+step. Shape layers gained the supporting path controls: `path_closed`,
+`path_breaks` (subpath start indices) and dashed strokes (`stroke_dash` /
+`stroke_gap` / `stroke_offset`, drawn on the path centreline; animating the offset
+marches the dashes). Path `points` keyframes hold, which is how the route draw-on
+steps through progressively longer point lists.
+
 ## Not yet
 
 Mask-with-text, per-layer blend modes, Bézier curves in the pen tool (paths are polygons), media
