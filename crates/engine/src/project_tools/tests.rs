@@ -71,6 +71,7 @@ fn file_edit_clip_menu_order_and_shortcuts_match_premiere() {
             "clip.smartReframe",
             "clip.cameraDrift",
             "clip.punchIn",
+            "clip.parallax",
             "clip.replaceFromBin",
             "clip.restoreCaptionsFromSource",
             "clip.updateMetadata",

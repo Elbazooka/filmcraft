@@ -32,6 +32,7 @@ fn target(src_w: u32, src_h: u32, scale_pct: f64, scale_to_frame: bool) -> Targe
         position: (960.0, 540.0),
         scale_pct,
         had_auto_reframe: false,
+        has_alpha: false,
     }
 }
 

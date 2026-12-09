@@ -27,6 +27,8 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "clip.smartReframe" => (tl!("Smart Reframe"), "smartReframe", tl!("Smart Reframe")),
         "clip.cameraDrift" => (tl!("Camera Drift"), "cameraDrift", tl!("Apply Drift")),
         "clip.punchIn" => (tl!("Punch-In on Emphasis"), "punchIn", tl!("Apply Accepted")),
+        "clip.parallax" => (tl!("Parallax Layers"), "parallax", tl!("Apply Parallax")),
+        "graphics.trackLink" => (tl!("Link Callout to Track"), "trackLink", tl!("Link Callout")),
         "sequence.normalizeMixTrack" => (tl!("Normalize Mix Track"), "normalizeMix", tl!("OK")),
         "sequence.simplify" => (tl!("Simplify Sequence"), "simplify", tl!("Simplify")),
         "sequence.transcribe" => (tl!("Transcribe Sequence"), "transcribe", tl!("Transcribe")),
@@ -59,6 +61,8 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "clip.smartReframe" => "clip.smartReframe",
         "clip.cameraDrift" => "clip.cameraDrift",
         "clip.punchIn" => "clip.punchIn",
+        "clip.parallax" => "clip.parallax",
+        "graphics.trackLink" => "graphics.trackLink",
         "sequence.normalizeMixTrack" => "sequence.normalizeMixTrack",
         "sequence.simplify" => "sequence.simplify",
         "sequence.transcribe" => "sequence.transcribe",
@@ -197,6 +201,12 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             }
             (values, info)
         }
+        "clip.parallax" => (json!({"direction":"panRight","strength":50.0,"zoomPercent":4.0,"preview":true}), Value::Null),
+        "graphics.trackLink" => (
+            // Example label only, marked in the dialog note: replace with the real text.
+            json!({"label":"اكتب التسمية هنا","offsetX":160.0,"offsetY":-120.0,"smoothing":50.0,"preview":true}),
+            Value::Null,
+        ),
         "captions.kinetic" => {
             // Coverage is computed up front so the dialog can say honestly how many
             // blocks will actually animate before anything is applied (§26 preview).
@@ -563,6 +573,45 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
             }
             rows
         }
+        "clip.parallax" => vec![
+            choice(
+                "direction",
+                tl!("Camera move"),
+                &[
+                    ("panRight", tl!("Pan right (يمين)")),
+                    ("panLeft", tl!("Pan left (شمال)")),
+                    ("panUp", tl!("Pan up (لفوق)")),
+                    ("panDown", tl!("Pan down (لتحت)")),
+                ],
+                true,
+            ),
+            Param::number("strength", tl!("Parallax strength"), 50.0, 5.0, 0).bounds(Some(0.0), Some(100.0)).unit(UnitKind::Percent),
+            Param::number("zoomPercent", tl!("Slow zoom"), 4.0, 1.0, 0).bounds(Some(0.0), Some(25.0)).unit(UnitKind::Percent),
+            check("preview", tl!("Preview only (don't apply yet)")),
+            Param::custom("parallaxNote", "", |ui, _, _| {
+                Text::new(tl!(
+                    "Select 2 to 4 overlapping layers stacked back to front (background on the lowest track, foreground cutout on top). Each layer moves at its own depth rate — foreground most — as ordinary Motion keyframes (one undo step). Opaque layers are scaled so edges never show; transparent cutouts keep their scale. Single-image depth parallax is not included: this needs real layered images."
+                ))
+                .shade(Shade::Muted)
+                .show(ui)
+            })
+            .full_width(),
+        ],
+        "graphics.trackLink" => vec![
+            text("label", tl!("Callout label (التسمية)")),
+            Param::number("offsetX", tl!("Label offset X"), 160.0, 10.0, 0).bounds(Some(-2000.0), Some(2000.0)),
+            Param::number("offsetY", tl!("Label offset Y"), -120.0, 10.0, 0).bounds(Some(-2000.0), Some(2000.0)),
+            Param::number("smoothing", tl!("Path smoothing"), 50.0, 5.0, 0).bounds(Some(0.0), Some(100.0)).unit(UnitKind::Percent),
+            check("preview", tl!("Preview only (don't apply yet)")),
+            Param::custom("trackLinkNote", "", |ui, _, _| {
+                Text::new(tl!(
+                    "Select the clip whose mask you tracked (masks.track). A pin, leader line and label are created following the mask, or select a graphic clip too and it moves instead, keeping your layout. The pre-filled label is an example — replace it. Lost-track gaps are flagged in Preview. Smart Reframe face tracks cannot be linked yet: mask the face and track the mask."
+                ))
+                .shade(Shade::Muted)
+                .show(ui)
+            })
+            .full_width(),
+        ],
         "captions.kinetic" => {
             let coverage = format!(
                 "{} of {} caption block(s) carry word timings ({} words, {} uncertain). Blocks without timings stay static; regenerate captions from the transcript to time them.",
@@ -1119,6 +1168,70 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
         }
         let result = app.session.execute(command, json!({"confirm": confirm})).map_err(|e| e.to_string())?;
         app.ui.status = format!("Removed {} repeated passage(s).", result["accepted"].as_u64().unwrap_or(0));
+        return Ok(None);
+    }
+    if command == "clip.parallax" {
+        // Preview first (§26 assisted mode): report each layer's depth rate, travel and
+        // warnings without changing anything; unchecking Preview applies (one undo step).
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        if let Some(m) = p.as_object_mut() {
+            m.remove("preview");
+            if preview {
+                m.insert("dryRun".into(), json!(true));
+            }
+        }
+        let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
+        if preview {
+            let layers = result["layers"].as_array().cloned().unwrap_or_default();
+            let list: Vec<String> = layers
+                .iter()
+                .map(|l| {
+                    format!(
+                        "\u{201c}{}\u{201d} depth {:.0}% travels {:.0}px",
+                        l["name"].as_str().unwrap_or_default(),
+                        l["depth"].as_f64().unwrap_or(0.0) * 100.0,
+                        l["travelPx"].as_f64().unwrap_or(0.0)
+                    )
+                })
+                .collect();
+            let warnings: Vec<String> = result["warnings"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(str::to_owned)).collect();
+            return Ok(Some(format!(
+                "{} layer(s), back to front: {}. Confidence {}%.{} Uncheck Preview and click Apply Parallax to apply.",
+                layers.len(),
+                list.join("; "),
+                (result["confidence"].as_f64().unwrap_or(0.0) * 100.0).round(),
+                if warnings.is_empty() { String::new() } else { format!(" Warnings: {}.", warnings.join(" ")) }
+            )));
+        }
+        app.ui.status = tl!("Parallax applied (one undo step).").into();
+        return Ok(None);
+    }
+    if command == "graphics.trackLink" {
+        // Preview first (§26): report the tracked span, keyframes, lost segments and
+        // confidence without changing anything; unchecking Preview links (one undo step).
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        if let Some(m) = p.as_object_mut() {
+            m.remove("preview");
+            if preview {
+                m.insert("dryRun".into(), json!(true));
+            }
+        }
+        let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
+        if preview {
+            let warnings: Vec<String> = result["warnings"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(str::to_owned)).collect();
+            return Ok(Some(format!(
+                "Mask \u{201c}{}\u{201d} tracked {:.1}\u{2013}{:.1}s: {} raw keyframe(s) become {} smoothed position key(s), confidence {}%.{}{} Uncheck Preview and click Link Callout to apply.",
+                result["maskName"].as_str().unwrap_or_default(),
+                result["span"]["start"].as_f64().unwrap_or(0.0),
+                result["span"]["end"].as_f64().unwrap_or(0.0),
+                result["rawKeyframes"].as_u64().unwrap_or(0),
+                result["positionKeys"].as_u64().unwrap_or(0),
+                (result["confidence"].as_f64().unwrap_or(0.0) * 100.0).round(),
+                if result["mode"] == "existing" { " Your selected graphic clip will move." } else { " A new callout will be created." },
+                if warnings.is_empty() { String::new() } else { format!(" Warnings: {}.", warnings.join(" ")) }
+            )));
+        }
+        app.ui.status = tl!("Callout linked to the track (one undo step).").into();
         return Ok(None);
     }
     if command == "captions.kinetic" {

@@ -253,6 +253,7 @@ pub(crate) const CLIP_MENU: &[&[(&str, &str)]] = &[
         ("Smart Reframe…", "clip.smartReframe"),
         ("Camera Drift…", "clip.cameraDrift"),
         ("Punch-In on Emphasis…", "clip.punchIn"),
+        ("Parallax Layers…", "clip.parallax"),
     ],
     &[
         ("Frame Hold Options…", "clip.frameHoldOptions"),

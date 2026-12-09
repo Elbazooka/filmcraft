@@ -4375,6 +4375,7 @@ fn build() -> Vec<CommandSpec> {
     v.extend(crate::graphic_templates::commands());
     v.extend(crate::infographics::commands());
     v.extend(crate::maps::commands());
+    v.extend(crate::parallax::commands());
     v.extend(crate::shortcuts::commands());
     v.extend(crate::relink::commands());
     v.extend(crate::proxies::commands());

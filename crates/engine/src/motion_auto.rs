@@ -80,7 +80,7 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
     ]
 }
 
-fn has_video_selection(s: &Session) -> std::result::Result<(), String> {
+pub(crate) fn has_video_selection(s: &Session) -> std::result::Result<(), String> {
     has_seq(s)?;
     let q = s.active_sequence().ok_or("no sequence is open")?;
     let links: Vec<u64> = s.state.selection.iter().filter_map(|c| q.find_item(*c)).filter_map(|(_, it)| it.link).collect();
@@ -92,15 +92,15 @@ fn has_video_selection(s: &Session) -> std::result::Result<(), String> {
     if any { Ok(()) } else { Err("select a video clip in the timeline".into()) }
 }
 
-fn refuse(msg: impl Into<String>) -> EngineError {
+pub(crate) fn refuse(msg: impl Into<String>) -> EngineError {
     EngineError::Other(msg.into())
 }
 
-fn secs(t: Tick) -> f64 {
+pub(crate) fn secs(t: Tick) -> f64 {
     t.0 as f64 / TICKS_PER_SECOND as f64
 }
 
-fn tick(s: f64) -> Tick {
+pub(crate) fn tick(s: f64) -> Tick {
     Tick((s * TICKS_PER_SECOND as f64).round() as i64)
 }
 
@@ -108,47 +108,49 @@ fn tick(s: f64) -> Tick {
 
 /// One video clip the automation may write Motion keyframes on, captured up front.
 #[derive(Clone, Debug)]
-struct Target {
-    clip: ClipId,
-    track: TrackId,
-    name: String,
+pub(crate) struct Target {
+    pub(crate) clip: ClipId,
+    pub(crate) track: TrackId,
+    pub(crate) name: String,
     /// Root media item (through subclips).
-    item: ItemId,
-    kind: MediaKind,
-    src_w: u32,
-    src_h: u32,
-    start: Tick,
-    duration: Tick,
-    source_in: Tick,
-    speed: f64,
-    scale_to_frame: bool,
+    pub(crate) item: ItemId,
+    pub(crate) kind: MediaKind,
+    pub(crate) src_w: u32,
+    pub(crate) src_h: u32,
+    pub(crate) start: Tick,
+    pub(crate) duration: Tick,
+    pub(crate) source_in: Tick,
+    pub(crate) speed: f64,
+    pub(crate) scale_to_frame: bool,
     /// Motion anchor in source pixels (NaN "auto" resolved to the source centre).
-    anchor: (f64, f64),
+    pub(crate) anchor: (f64, f64),
     /// Current static Motion Position in sequence pixels (NaN resolved to the frame centre).
-    position: (f64, f64),
+    pub(crate) position: (f64, f64),
     /// Current static Motion Scale, percent.
-    scale_pct: f64,
-    had_auto_reframe: bool,
+    pub(crate) scale_pct: f64,
+    pub(crate) had_auto_reframe: bool,
+    /// The picture carries transparency (a cutout layer): coverage cannot be forced.
+    pub(crate) has_alpha: bool,
 }
 
 impl Target {
-    fn duration_s(&self) -> f64 {
+    pub(crate) fn duration_s(&self) -> f64 {
         secs(self.duration)
     }
     /// Media time at clip-relative timeline seconds `t` (effects evaluate in media time).
-    fn media_at(&self, t: f64) -> Tick {
+    pub(crate) fn media_at(&self, t: f64) -> Tick {
         self.source_in + tick(t * self.speed)
     }
     /// Scale-to-frame fit factor the renderer multiplies Motion Scale by.
-    fn fit(&self, seq_w: u32, seq_h: u32) -> f64 {
+    pub(crate) fn fit(&self, seq_w: u32, seq_h: u32) -> f64 {
         if self.scale_to_frame { (seq_w as f64 / self.src_w.max(1) as f64).min(seq_h as f64 / self.src_h.max(1) as f64) } else { 1.0 }
     }
     /// Effective picture scale (sequence px per source px) at Motion Scale `pct`.
-    fn eff(&self, seq_w: u32, seq_h: u32, pct: f64) -> f64 {
+    pub(crate) fn eff(&self, seq_w: u32, seq_h: u32, pct: f64) -> f64 {
         self.fit(seq_w, seq_h) * pct / 100.0
     }
     /// Motion Scale percent at which the picture just covers the sequence frame.
-    fn fill_pct(&self, seq_w: u32, seq_h: u32) -> f64 {
+    pub(crate) fn fill_pct(&self, seq_w: u32, seq_h: u32) -> f64 {
         (seq_w as f64 / self.src_w.max(1) as f64).max(seq_h as f64 / self.src_h.max(1) as f64) / self.fit(seq_w, seq_h) * 100.0
     }
 }
@@ -156,17 +158,17 @@ impl Target {
 /// The Motion Position interval (per axis) that keeps the picture covering the frame at
 /// effective scale `eff`: `pos ∈ [seq − (src − anchor)·eff, anchor·eff]`. Empty when the
 /// picture is smaller than the frame on that axis.
-fn cover_interval(seq: f64, src: f64, anchor: f64, eff: f64) -> (f64, f64) {
+pub(crate) fn cover_interval(seq: f64, src: f64, anchor: f64, eff: f64) -> (f64, f64) {
     (seq - (src - anchor) * eff, anchor * eff)
 }
 
-fn clamp_to(v: f64, interval: (f64, f64)) -> f64 {
+pub(crate) fn clamp_to(v: f64, interval: (f64, f64)) -> f64 {
     if interval.0 <= interval.1 { v.clamp(interval.0, interval.1) } else { (interval.0 + interval.1) / 2.0 }
 }
 
 /// Collect and validate targets. All-or-nothing: any unsupported target fails the command
 /// before anything changes. `what` names the feature in refusal messages.
-fn collect(s: &Session, p: &Value, cmd: &str, what: &str) -> Result<(ItemId, u32, u32, Vec<Target>)> {
+pub(crate) fn collect(s: &Session, p: &Value, cmd: &str, what: &str) -> Result<(ItemId, u32, u32, Vec<Target>)> {
     let seq_id = s.state.active_sequence.ok_or(EngineError::NoSequence)?;
     let q = s.active_sequence().ok_or(EngineError::NoSequence)?;
     let chosen = match target_clips_p(s, p, cmd)? {
@@ -297,6 +299,7 @@ fn collect(s: &Session, p: &Value, cmd: &str, what: &str) -> Result<(ItemId, u32
             position,
             scale_pct,
             had_auto_reframe: it.effect("auto_reframe").is_some_and(|e| e.enabled),
+            has_alpha: video.has_alpha,
         });
     }
     if targets.is_empty() {
@@ -309,7 +312,12 @@ fn collect(s: &Session, p: &Value, cmd: &str, what: &str) -> Result<(ItemId, u32
 
 /// Write Motion keyframes for `writes` (clip, scale keys, position keys; key times are media
 /// time) as one undo step named `label`. A param with a single key is written static.
-fn apply_keys(s: &mut Session, seq_id: ItemId, label: &'static str, writes: Vec<(ClipId, Vec<(Tick, f64)>, Vec<(Tick, (f64, f64))>)>) -> Result<usize> {
+pub(crate) fn apply_keys(
+    s: &mut Session,
+    seq_id: ItemId,
+    label: &'static str,
+    writes: Vec<(ClipId, Vec<(Tick, f64)>, Vec<(Tick, (f64, f64))>)>,
+) -> Result<usize> {
     let n = writes.len();
     s.edit(label, move |pr, _state| {
         let q = pr.sequence_mut(seq_id).ok_or(EngineError::NoSequence)?;
@@ -345,7 +353,7 @@ fn apply_keys(s: &mut Session, seq_id: ItemId, label: &'static str, writes: Vec<
 /// A param from (time, value) keys: one key (or none, defensively) stays static; several
 /// become Auto Bezier keyframes — one shared easing curve, so Position and Scale stay in
 /// lockstep and the overscan inequality holds between keyframes.
-fn keyed(mut keys: Vec<(Tick, ParamValue)>) -> Param {
+pub(crate) fn keyed(mut keys: Vec<(Tick, ParamValue)>) -> Param {
     keys.sort_by_key(|(t, _)| *t);
     keys.dedup_by_key(|(t, _)| *t);
     match keys.len() {
@@ -407,8 +415,8 @@ impl DriftPreset {
 /// One clip's drift proposal.
 #[derive(Clone, Debug)]
 struct DriftProposal {
-    clip: ClipId,
-    name: String,
+    pub(crate) clip: ClipId,
+    pub(crate) name: String,
     preset: DriftPreset,
     /// (media time, Motion Scale %) — one entry = static.
     scale_keys: Vec<(Tick, f64)>,
@@ -590,8 +598,8 @@ fn emphasis(word: &str, marked: bool) -> Option<(f64, Vec<String>)> {
 /// One punch-in proposal on one clip.
 #[derive(Clone, Debug)]
 struct PunchProposal {
-    clip: ClipId,
-    name: String,
+    pub(crate) clip: ClipId,
+    pub(crate) name: String,
     /// Sequence time of the emphasized word's start, seconds.
     time: f64,
     word: String,

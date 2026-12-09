@@ -517,6 +517,8 @@ fn commands_that_open_dialogs_can_be_bound() {
         "clip.smartReframe",
         "clip.cameraDrift",
         "clip.punchIn",
+        "clip.parallax",
+        "graphics.trackLink",
         "sequence.normalizeMixTrack",
         "sequence.simplify",
         "sequence.transcribe",
