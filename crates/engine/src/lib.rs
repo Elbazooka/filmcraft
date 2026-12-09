@@ -18,6 +18,7 @@ pub mod color;
 pub mod commands;
 pub mod demo;
 pub mod director;
+pub mod shorts;
 pub mod doc_path;
 pub mod essential_sound;
 pub mod export_tools;

@@ -38,6 +38,7 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "graphics.infographic" => (tl!("Infographic"), "infographic", tl!("Add Infographic")),
         "graphics.map" => (tl!("Map"), "map", tl!("Add Map")),
         "director.propose" => (tl!("Director Proposals"), "director", tl!("Apply Accepted")),
+        "shorts.propose" => (tl!("Shorts Generator"), "shorts", tl!("Generate Accepted")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -73,6 +74,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "graphics.infographic" => "graphics.infographic",
         "graphics.map" => "graphics.map",
         "director.propose" => "director.propose",
+        "shorts.propose" => "shorts.propose",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -258,6 +260,16 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             let info = s.execute("director.propose", json!({"dryRun": true})).unwrap_or_else(|_| json!({"proposals": []}));
             let mut values = json!({"preview": true});
             for i in 0..info["proposals"].as_array().map_or(0, |c| c.len().min(20)) {
+                values[format!("accept.{i}")] = json!(false);
+            }
+            (values, info)
+        }
+        "shorts.propose" => {
+            // Candidates are computed up front so each gets its own Accept checkbox
+            // (never pre-checked: assisted mode, spec §26).
+            let info = s.execute("shorts.propose", json!({"dryRun": true, "targetSeconds": 45})).unwrap_or_else(|_| json!({"candidates": []}));
+            let mut values = json!({"preview": true, "cleanup": false});
+            for i in 0..info["candidates"].as_array().map_or(0, |c| c.len().min(20)) {
                 values[format!("accept.{i}")] = json!(false);
             }
             (values, info)
@@ -868,6 +880,38 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
             }
             rows
         }
+        "shorts.propose" => {
+            let mut rows = vec![
+                check("preview", tl!("Preview only (don't generate yet)")),
+                Param::custom("shortsNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Rule-based Shorts generator (v1): complete-thought segments scored by hook, completeness, ending and retention, each with its verbatim hook quote and confidence. Accepted candidates become new independent 1080x1920 sequences (kinetic captions, Arabic Shorts title, Smart Reframe with centre-crop fallback); the source sequence is never modified and no music is added. An LLM scorer is a future external-cost decision, not included here."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ];
+            let cands = info["candidates"].as_array().cloned().unwrap_or_default();
+            if cands.is_empty() {
+                rows.push(Param::content_line("none", tl!("No Shorts candidates found (transcribe first, or the video is too short).")));
+            }
+            for (i, c) in cands.iter().take(20).enumerate() {
+                let pct = (c["confidence"].as_f64().unwrap_or(0.0) * 100.0).round();
+                rows.push(check(
+                    &format!("accept.{i}"),
+                    &format!(
+                        "Accept #{} at {:.1}s, {:.0}s ({pct}%): \u{201c}{}\u{201d}",
+                        i + 1,
+                        c["start"].as_f64().unwrap_or(0.0),
+                        c["durationSeconds"].as_f64().unwrap_or(0.0),
+                        c["hook"].as_str().unwrap_or_default()
+                    ),
+                ));
+            }
+            rows.push(check("cleanup", tl!("Also clean accepted Shorts (auto fillers + long pauses; review words kept)")));
+            rows
+        }
         "sequence.simplify" => vec![
             text("name", tl!("Sequence Name")),
             Param::section(tl!("Remove")),
@@ -1165,6 +1209,53 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
         }
         let result = app.session.execute(command, json!({"confirm": confirm})).map_err(|e| e.to_string())?;
         app.ui.status = format!("Applied {} director proposal(s) (one undo step).", result["applied"].as_u64().unwrap_or(0));
+        return Ok(None);
+    }
+    if command == "shorts.propose" {
+        // Preview first (§26 assisted mode): list candidates with verbatim hook,
+        // duration and confidence. Generating sends only the ticked candidates as
+        // explicit confirms; each becomes an independent 9:16 sequence and the
+        // batch folds into one grouped undo step.
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        let found = app.session.execute(command, json!({"dryRun": true, "targetSeconds": 45})).map_err(|e| e.to_string())?;
+        let cands = found["candidates"].as_array().cloned().unwrap_or_default();
+        if cands.is_empty() {
+            return Ok(Some(tl!("No Shorts candidates found.").into()));
+        }
+        if preview {
+            let list: Vec<String> = cands
+                .iter()
+                .take(8)
+                .enumerate()
+                .map(|(i, c)| {
+                    format!(
+                        "#{} at {:.1}s, {:.0}s ({}%)",
+                        i + 1,
+                        c["start"].as_f64().unwrap_or(0.0),
+                        c["durationSeconds"].as_f64().unwrap_or(0.0),
+                        (c["confidence"].as_f64().unwrap_or(0.0) * 100.0).round()
+                    )
+                })
+                .collect();
+            return Ok(Some(format!(
+                "{} candidate(s): {}. Tick Accept for the ones to generate, uncheck Preview, and click Generate Accepted.",
+                cands.len(),
+                list.join("; ")
+            )));
+        }
+        let cleanup = p["cleanup"].as_bool().unwrap_or(false);
+        let confirm: Vec<Value> = cands
+            .iter()
+            .take(20)
+            .enumerate()
+            .filter(|(i, _)| p[format!("accept.{i}")].as_bool().unwrap_or(false))
+            .map(|(_, c)| json!({"id": c["id"], "cleanup": cleanup}))
+            .collect();
+        if confirm.is_empty() {
+            return Ok(Some(tl!("No candidate accepted; nothing generated.").into()));
+        }
+        let result = app.session.execute(command, json!({"targetSeconds": 45, "confirm": confirm})).map_err(|e| e.to_string())?;
+        app.ui.status = format!("Generated {} Short(s) as independent 9:16 sequences (one undo step).", result["generated"].as_u64().unwrap_or(0));
         return Ok(None);
     }
     if command == "transcript.removeFillers" {
