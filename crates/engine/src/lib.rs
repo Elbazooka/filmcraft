@@ -18,6 +18,7 @@ pub mod color;
 pub mod commands;
 pub mod demo;
 pub mod director;
+pub mod audio_intel;
 pub mod pacing;
 pub mod shorts;
 pub mod doc_path;

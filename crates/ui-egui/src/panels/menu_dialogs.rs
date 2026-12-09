@@ -40,6 +40,7 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "director.propose" => (tl!("Director Proposals"), "director", tl!("Apply Accepted")),
         "shorts.propose" => (tl!("Shorts Generator"), "shorts", tl!("Generate Accepted")),
         "pacing.analyze" => (tl!("Pacing & Retention"), "pacing", tl!("Apply Accepted Fixes")),
+        "audio.voiceChain" => (tl!("Voice Chain (Audio Intelligence)"), "voiceChain", tl!("Apply Voice Chain")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -77,6 +78,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "director.propose" => "director.propose",
         "shorts.propose" => "shorts.propose",
         "pacing.analyze" => "pacing.analyze",
+        "audio.voiceChain" => "audio.voiceChain",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -283,6 +285,12 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
                 values[format!("accept.{i}")] = json!(false);
             }
             (values, info)
+        }
+        "audio.voiceChain" => {
+            // Measured proposal computed up front so the dialog shows the analysis and
+            // every setting with its reason before anything is applied (spec §10/§26).
+            let info = s.execute("audio.voiceChain", json!({"dryRun": true})).unwrap_or_else(|_| json!({"clips": []}));
+            (json!({"preset": "narration", "targetLufs": -14.0, "preview": true}), info)
         }
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
         "transcript.removeFillers" => (json!({"preview":true,"includeReview":false}), Value::Null),
@@ -966,6 +974,47 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
             }
             rows
         }
+        "audio.voiceChain" => {
+            let clips = info["clips"].as_array().cloned().unwrap_or_default();
+            let mut summary = String::new();
+            for c in clips.iter().take(4) {
+                let a = &c["analysis"];
+                summary.push_str(&format!(
+                    "{}: {:.1} LUFS · peak {:.1} dBTP · noise floor {:.1} dBFS · SNR {:.0} dB · confidence {}%\n",
+                    c["name"].as_str().unwrap_or_default(),
+                    a["integratedLufs"].as_f64().unwrap_or(f64::NAN),
+                    a["truePeakDbtp"].as_f64().unwrap_or(f64::NAN),
+                    a["noiseFloorDbfs"].as_f64().unwrap_or(f64::NAN),
+                    a["snrDb"].as_f64().unwrap_or(0.0),
+                    (c["confidence"].as_f64().unwrap_or(0.0) * 100.0).round()
+                ));
+                for st in c["settings"].as_array().into_iter().flatten() {
+                    summary.push_str(&format!("  {} — {}\n", st["step"].as_str().unwrap_or_default(), st["reason"].as_str().unwrap_or_default()));
+                }
+            }
+            if clips.is_empty() {
+                summary = "Select a narration clip first.".into();
+            }
+            vec![
+                check("preview", tl!("Preview only (don't apply yet)")),
+                choice(
+                    "preset",
+                    tl!("Preset"),
+                    &[("narration", tl!("Narration Polish")), ("horror", tl!("Horror Narration")), ("presenter", tl!("Presenter"))],
+                    true,
+                ),
+                Param::number("targetLufs", tl!("Target Loudness (LUFS)"), -14.0, 0.5, 1).bounds(Some(-30.0), Some(-6.0)),
+                Param::custom("voiceChainSummary", "", move |ui, _, _| Text::new(summary.clone()).shade(Shade::Muted).show(ui)).full_width(),
+                Param::custom("voiceChainNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Measured from source audio: high-pass, noise reduction, de-esser, compressor, presence EQ, gate/expander, limiter and loudness normalization as ordinary adjustable clip settings. No music, no regenerated speech, narrator identity preserved. Uncheck Preview to apply (one undo step)."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ]
+        }
         "sequence.simplify" => vec![
             text("name", tl!("Sequence Name")),
             Param::section(tl!("Remove")),
@@ -1036,6 +1085,38 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
     {
         m.remove("temperature");
         m.remove("tint");
+    }
+    if command == "audio.voiceChain" {
+        // Preview reports the measured proposal; unchecking Preview applies it as
+        // ordinary clip settings in one undo step (spec §10/§26).
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        if let Some(m) = p.as_object_mut() {
+            m.remove("preview");
+            m.insert("dryRun".into(), json!(preview));
+        }
+        let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
+        if preview {
+            let clips = result["clips"].as_array().cloned().unwrap_or_default();
+            if clips.is_empty() {
+                return Ok(Some(tl!("Select a narration clip first.").into()));
+            }
+            let list: Vec<String> = clips
+                .iter()
+                .take(6)
+                .map(|c| {
+                    format!(
+                        "{}: {:.1} LUFS, SNR {:.0} dB ({}%)",
+                        c["name"].as_str().unwrap_or_default(),
+                        c["analysis"]["integratedLufs"].as_f64().unwrap_or(f64::NAN),
+                        c["analysis"]["snrDb"].as_f64().unwrap_or(0.0),
+                        (c["confidence"].as_f64().unwrap_or(0.0) * 100.0).round()
+                    )
+                })
+                .collect();
+            return Ok(Some(format!("Measured: {}. Uncheck Preview and click Apply Voice Chain.", list.join("; "))));
+        }
+        app.ui.status = format!("Voice chain applied to {} clip(s) (one undo step).", result["applied"].as_u64().unwrap_or(0));
+        return Ok(None);
     }
     if command == "clip.removeSilence" {
         // Preview runs the analysis and reports the proposed cuts without changing anything;
