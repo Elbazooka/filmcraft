@@ -1,8 +1,8 @@
 # Face tracking & smart reframing (spec §14)
 
-Status: foundation slices F1+F2 landed (`crates/vision`); the engine command, dialog and
-Shorts wiring are slices F3–F5 and are **not** in the app yet. Nothing here changes a
-project today.
+Status: slices F1–F4 landed — detector + crop-path engine (`crates/vision`), the
+`clip.smartReframe` engine command with background job and preview, and the Clip ▸ Smart
+Reframe… dialog. Shorts/multi-format wiring and inspector checks are slice F5, not yet done.
 
 ## What exists
 
@@ -12,6 +12,16 @@ project today.
   after the user confirms size/source/licence, SHA-256 verified, never bundled —
   the same store pattern as the Whisper models. Detection only: anonymous boxes +
   5 landmarks + confidence. No identification, no embeddings, ever.
+- **Engine command** (`clip.smartReframe`, feature `face-tracking`): samples the original
+  media at ~640 px wide, 4 samples/second in a cancellable background job; `dryRun` preview
+  reports tracks with screen-time, proposed keyframes, per-segment confidence and warnings
+  (including unsatisfiable keep-out bands) and changes nothing. Subject: auto per shot, an
+  explicit track id from a preview, or group framing; target aspect 9:16 / 1:1 / 4:5 / 16:9.
+  Applying writes Motion Position keyframes + a static Scale (constant crop size), fitted
+  inside the sequence frame, as one undo step; a clip that changed during analysis is refused.
+  `vision.models` / `vision.downloadModel` mirror the speech-model commands; the dialog asks
+  before downloading (size + MIT licence shown). Hosts/tests can inject a detector factory on
+  the session instead of the model.
 - **Tracking / crop-path engine** (`vision::track`, pure functions): IoU association
   with velocity prediction and birth/death hysteresis; subject selection (auto =
   largest × longest-present × most-central, resolved per shot segment; explicit track;

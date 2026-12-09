@@ -3672,6 +3672,7 @@ dependencies = [
  "filmcraft-text",
  "filmcraft-time",
  "filmcraft-tts",
+ "filmcraft-vision",
  "image",
  "log",
  "rayon",

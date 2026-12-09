@@ -3,8 +3,9 @@ name: Windows build (AI Studio fork)
 # Downloadable Windows build of the AI Studio fork (Elbazooka/filmcraft) for the
 # ai-studio/* feature branches. Unlike upstream packaging (packaging/windows/package.ps1,
 # which builds --features filmcraft/neural-voices and never enables Whisper), this build
-# enables the `whisper` feature so Arabic transcription/captions work out of the box;
-# Whisper models themselves are downloaded by the app on first use.
+# enables the `whisper` feature so Arabic transcription/captions work out of the box, and
+# `face-tracking` (YuNet via tract, spec §14) so Smart Reframe works too;
+# Whisper and YuNet models themselves are downloaded by the app on first use.
 #
 # The artifact is a bare, unsigned filmcraft.exe (+ NOTICE), not an installer:
 # Windows SmartScreen will warn on first run ("More info" -> "Run anyway").
@@ -27,7 +28,7 @@ env:
 
 jobs:
   windows:
-    name: FilmCraft Windows x86_64 (whisper)
+    name: FilmCraft Windows x86_64 (whisper + face-tracking)
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -58,7 +59,7 @@ jobs:
           restore-keys: |
             windows-cargo-
 
-      - name: Build filmcraft (release, whisper)
+      - name: Build filmcraft (release, whisper + face-tracking)
         shell: pwsh
         env:
           # Static CRT, mirroring upstream packaging: no VC++ redistributable needed.
@@ -67,7 +68,7 @@ jobs:
           FILMCRAFT_REQUIRE_WINRES: "1"
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
           CRAFT_FONTS_REQUIRED: "1"
-        run: cargo build --release --locked -p filmcraft --features whisper --target x86_64-pc-windows-msvc
+        run: cargo build --release --locked -p filmcraft --features whisper,face-tracking --target x86_64-pc-windows-msvc
 
       - name: Stage artifact
         id: stage
@@ -124,7 +125,10 @@ jobs:
             linux-cargo-
 
       - name: Check touched crates
-        run: cargo check --locked -p filmcraft-audio-dsp -p filmcraft-edit -p filmcraft-engine
+        run: cargo check --locked -p filmcraft-audio-dsp -p filmcraft-edit -p filmcraft-vision --features face-tracking,download && cargo check --locked -p filmcraft-engine --features face-tracking,vision-download
 
-      - name: Test audio-dsp and edit crates
-        run: cargo test --locked -p filmcraft-audio-dsp -p filmcraft-edit
+      - name: Test audio-dsp, edit and vision crates
+        run: cargo test --locked -p filmcraft-audio-dsp -p filmcraft-edit && cargo test --locked -p filmcraft-vision --features face-tracking,download
+
+      - name: Test Smart Reframe (fake detector seam)
+        run: cargo test --locked -p filmcraft-engine --features face-tracking,vision-download --lib smart_reframe

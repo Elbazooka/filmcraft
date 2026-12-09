@@ -17,6 +17,11 @@ whisper = ["filmcraft-speech/whisper"]
 speech-download = ["filmcraft-speech/download"]
 # Natural voices for Text to Speech: Kokoro-82M on candle (CPU) and their download.
 neural-voices = ["filmcraft-tts/kokoro", "speech-download"]
+# Face tracking / smart reframing (spec §14): YuNet on tract (pure Rust, CPU). Off by default
+# and in wasm builds, like `whisper`.
+face-tracking = ["filmcraft-vision/face-tracking"]
+# Vision-model downloads over HTTPS.
+vision-download = ["filmcraft-vision/download"]
 
 [dependencies]
 # `control`: the agent settings saved in the preferences (`integrations`); no UI and no network, every target.
@@ -40,6 +45,7 @@ filmcraft-interchange = { workspace = true }
 filmcraft-captions = { workspace = true }
 filmcraft-speech = { workspace = true }
 filmcraft-tts = { workspace = true }
+filmcraft-vision = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

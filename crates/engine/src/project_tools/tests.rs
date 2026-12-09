@@ -68,6 +68,7 @@ fn file_edit_clip_menu_order_and_shortcuts_match_premiere() {
             "clip.speedDuration",
             "clip.sceneEditDetection",
             "clip.removeSilence",
+            "clip.smartReframe",
             "clip.replaceFromBin",
             "clip.restoreCaptionsFromSource",
             "clip.updateMetadata",

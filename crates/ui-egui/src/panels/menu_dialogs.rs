@@ -24,6 +24,7 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "clip.automateToSequence" => (tl!("Automate To Sequence"), "automate", tl!("OK")),
         "clip.sceneEditDetection" => (tl!("Scene Edit Detection"), "sceneDetect", tl!("Analyze")),
         "clip.removeSilence" => (tl!("Remove Silence"), "removeSilence", tl!("Remove Silence")),
+        "clip.smartReframe" => (tl!("Smart Reframe"), "smartReframe", tl!("Smart Reframe")),
         "sequence.normalizeMixTrack" => (tl!("Normalize Mix Track"), "normalizeMix", tl!("OK")),
         "sequence.simplify" => (tl!("Simplify Sequence"), "simplify", tl!("Simplify")),
         "sequence.transcribe" => (tl!("Transcribe Sequence"), "transcribe", tl!("Transcribe")),
@@ -50,6 +51,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "clip.automateToSequence" => "clip.automateToSequence",
         "clip.sceneEditDetection" => "clip.sceneEditDetection",
         "clip.removeSilence" => "clip.removeSilence",
+        "clip.smartReframe" => "clip.smartReframe",
         "sequence.normalizeMixTrack" => "sequence.normalizeMixTrack",
         "sequence.simplify" => "sequence.simplify",
         "sequence.transcribe" => "sequence.transcribe",
@@ -173,6 +175,7 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             json!({"thresholdMode":"fixed","thresholdDb":-45.0,"minSilenceSeconds":0.7,"keepSeconds":0.15,"removeLeading":true,"removeTrailing":true,"ripple":true,"preview":true}),
             Value::Null,
         ),
+        "clip.smartReframe" => (json!({"aspect":"9:16","subject":"auto","trackId":0,"motion":"calm","downloadModel":true,"preview":true}), Value::Null),
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
         "transcript.removeFillers" => (json!({"preview":true,"includeReview":false}), Value::Null),
         "transcript.findDuplicates" => {
@@ -406,6 +409,37 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
             })
             .full_width(),
         ],
+        "clip.smartReframe" => vec![
+            choice(
+                "aspect",
+                tl!("Target aspect"),
+                &[("9:16", tl!("Vertical 9:16")), ("1:1", tl!("Square 1:1")), ("4:5", tl!("Vertical 4:5")), ("16:9", tl!("Horizontal 16:9"))],
+                true,
+            ),
+            choice(
+                "subject",
+                tl!("Follow"),
+                &[("auto", tl!("Main subject (auto, per shot)")), ("group", tl!("Everyone (group framing)")), ("track", tl!("One face track (id from Preview)"))],
+                true,
+            ),
+            Param::new("trackId", tl!("Face track id"), ParamKind::int(Some(0), Some(100_000), 0)).visible_when("subject", "track"),
+            choice(
+                "motion",
+                tl!("Camera motion"),
+                &[("calm", tl!("Calm")), ("default", tl!("Default")), ("responsive", tl!("Responsive"))],
+                true,
+            ),
+            check("downloadModel", tl!("Download the face model if needed (YuNet, 232 KB, MIT licence)")),
+            check("preview", tl!("Preview only (don't reframe yet)")),
+            Param::custom("reframeNote", "", |ui, _, _| {
+                Text::new(tl!(
+                    "Faces are detected and tracked locally on this machine; footage never leaves it and nobody is identified. Preview lists the face tracks with their screen-time — pick one by id above if Auto chooses wrong. Applying writes editable Motion keyframes (one undo step)."
+                ))
+                .shade(Shade::Muted)
+                .show(ui)
+            })
+            .full_width(),
+        ],
         "sequence.normalizeMixTrack" => {
             vec![Param::number("db", tl!("Normalize Mix Track to"), 0.0, 1.0, 1).bounds(Some(-96.0), Some(24.0)).unit(UnitKind::Decibels)]
         }
@@ -542,13 +576,8 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
                 return Ok(Some(tl!("No silence found with these settings.").into()));
             }
             let secs = |v: &Value| v.as_i64().unwrap_or(0) as f64 / filmcraft_time::TICKS_PER_SECOND as f64;
-            let ranges: Vec<String> = result["ranges"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .take(12)
-                .map(|r| format!("{:.2}–{:.2}s", secs(&r["start"]), secs(&r["end"])))
-                .collect();
+            let ranges: Vec<String> =
+                result["ranges"].as_array().into_iter().flatten().take(12).map(|r| format!("{:.2}–{:.2}s", secs(&r["start"]), secs(&r["end"]))).collect();
             let more = if n > 12 { format!(" (+{} more)", n - 12) } else { String::new() };
             return Ok(Some(format!(
                 "{} silent range(s), {:.2} s total: {}{}. Uncheck Preview and click Remove Silence to apply.",
@@ -559,6 +588,66 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
             )));
         }
         app.ui.status = tl!("Remove Silence: analysing in the background (see Progress)").into();
+        return Ok(None);
+    }
+    if command == "clip.smartReframe" {
+        // Preview first (§26 assisted mode): analyse and report the face tracks, segments and
+        // warnings without changing anything; unchecking Preview and clicking again applies in
+        // a background job (one undo step).
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        if let Some(m) = p.as_object_mut() {
+            m.remove("preview");
+            let track_id = m.remove("trackId").and_then(|v| v.as_u64());
+            if m.get("subject").and_then(Value::as_str) == Some("track") {
+                m.insert("subject".into(), json!(track_id.unwrap_or(0)));
+            }
+            if preview {
+                m.insert("dryRun".into(), json!(true));
+                m.insert("wait".into(), json!(true));
+            }
+        }
+        let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
+        if preview {
+            let clips = result["clips"].as_array().cloned().unwrap_or_default();
+            let tracks: Vec<String> = clips
+                .iter()
+                .flat_map(|c| c["tracks"].as_array().cloned().unwrap_or_default())
+                .map(|t| {
+                    format!(
+                        "track {} ({:.0}% of the clip, {:.1}s)",
+                        t["id"].as_u64().unwrap_or(0),
+                        t["screenTime"].as_f64().unwrap_or(0.0) * 100.0,
+                        t["spanSeconds"].as_f64().unwrap_or(0.0)
+                    )
+                })
+                .collect();
+            if tracks.is_empty() {
+                return Ok(Some(tl!("No face track found in the selected clip(s).").into()));
+            }
+            let keys: usize = clips.iter().map(|c| c["keyframes"].as_array().map_or(0, |k| k.len())).sum();
+            let segments: Vec<String> = clips
+                .iter()
+                .flat_map(|c| c["segments"].as_array().cloned().unwrap_or_default())
+                .map(|s| {
+                    format!(
+                        "{:.1}–{:.1}s {}%",
+                        s["start"].as_f64().unwrap_or(0.0),
+                        s["end"].as_f64().unwrap_or(0.0),
+                        (s["confidence"].as_f64().unwrap_or(0.0) * 100.0).round()
+                    )
+                })
+                .collect();
+            let warnings: Vec<String> = result["warnings"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(str::to_owned)).collect();
+            return Ok(Some(format!(
+                "Found {}. {} keyframe(s) proposed; confidence {}.{}{} Uncheck Preview and click Smart Reframe to apply.",
+                tracks.join(", "),
+                keys,
+                segments.join(", "),
+                if warnings.is_empty() { String::new() } else { format!(" Warnings: {}.", warnings.join(" ")) },
+                ""
+            )));
+        }
+        app.ui.status = tl!("Smart Reframe: analysing in the background (see Progress)").into();
         return Ok(None);
     }
     if command == "transcript.removeFillers" {
@@ -594,11 +683,8 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
                 list("review")
             )));
         }
-        app.ui.status = format!(
-            "Removed {} filler(s); {} review word(s) kept.",
-            result["removed"].as_u64().unwrap_or(0),
-            result["reviewKept"].as_u64().unwrap_or(0)
-        );
+        app.ui.status =
+            format!("Removed {} filler(s); {} review word(s) kept.", result["removed"].as_u64().unwrap_or(0), result["reviewKept"].as_u64().unwrap_or(0));
         return Ok(None);
     }
     if command == "transcript.findDuplicates" {

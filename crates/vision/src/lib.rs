@@ -92,6 +92,29 @@ pub trait FaceDetector {
     fn detect(&mut self, rgb: &[u8], width: u32, height: u32) -> Result<Vec<FaceBox>, VisionError>;
 }
 
+/// Whether this build can run face detection (feature `face-tracking`).
+pub const fn available() -> bool {
+    cfg!(feature = "face-tracking")
+}
+
+/// Load the detector for catalogue model `id` from `models_dir` (feature `face-tracking`).
+/// The model must already be installed (see [`models::installed`]); weights are never bundled.
+pub fn load(models_dir: &std::path::Path, id: &str) -> Result<Box<dyn FaceDetector + Send>, VisionError> {
+    let m = models::find(id).ok_or_else(|| VisionError::Model(format!("unknown vision model \"{id}\"")))?;
+    if !models::installed(models_dir, m) {
+        return Err(VisionError::Model(format!("model \"{id}\" is not downloaded yet")));
+    }
+    #[cfg(feature = "face-tracking")]
+    {
+        let path = models::model_file(models_dir, m).ok_or_else(|| VisionError::Model(format!("model \"{id}\" has no single model file")))?;
+        Ok(Box::new(yunet::YuNetDetector::from_path(&path, yunet::YuNetConfig::default())?))
+    }
+    #[cfg(not(feature = "face-tracking"))]
+    {
+        Err(VisionError::Model("built without the `face-tracking` feature".into()))
+    }
+}
+
 /// Validate a packed-RGB frame buffer.
 pub(crate) fn check_frame(rgb: &[u8], width: u32, height: u32) -> Result<(), VisionError> {
     if width == 0 || height == 0 {

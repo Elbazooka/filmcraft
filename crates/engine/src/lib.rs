@@ -61,6 +61,7 @@ pub mod shortcut_presets;
 pub mod shortcuts;
 pub mod silence;
 pub mod slip;
+pub mod smart_reframe;
 pub mod source_monitor;
 pub mod still_migration;
 pub mod sync;
@@ -583,6 +584,8 @@ pub struct Session {
     pub scene_jobs: Vec<scene_detect::PendingScene>,
     /// Remove Silence jobs whose cuts are applied when they finish.
     pub silence_jobs: Vec<silence::PendingSilence>,
+    /// Smart Reframe jobs whose keyframes are applied when they finish.
+    pub reframe_jobs: Vec<smart_reframe::PendingReframe>,
     /// Effect presets (built-in + the user's, persisted in the data directory).
     pub presets: presets::PresetLibrary,
     /// User-saved caption track styles, persisted in the data directory.
@@ -602,6 +605,9 @@ pub struct Session {
     /// Speech recogniser for `transcript.generate` (None = the Whisper model named by the command,
     /// feature `whisper`). Hosts and tests install one here.
     pub transcriber: Option<Arc<dyn filmcraft_speech::Transcriber>>,
+    /// Face-detector factory for `clip.smartReframe` (None = the YuNet model from the model
+    /// store, feature `face-tracking`). Hosts and tests install one here.
+    pub face_detector: Option<smart_reframe::DetectorFactory>,
     /// The Events panel log: failed commands, job results, auto-save errors, messages.
     pub log: panels::EventLog,
     /// Media Browser navigation (directory, back / forward history, selected files).
@@ -734,6 +740,7 @@ impl Session {
             mask_jobs: Vec::new(),
             scene_jobs: Vec::new(),
             silence_jobs: Vec::new(),
+            reframe_jobs: Vec::new(),
             presets: Default::default(),
             caption_style_presets: Default::default(),
             caption_style_clipboard: None,
@@ -743,6 +750,7 @@ impl Session {
             export_queue: Default::default(),
             stepped: Vec::new(),
             transcriber: None,
+            face_detector: None,
             log: Default::default(),
             browser: Default::default(),
             exec_depth: 0,
@@ -838,6 +846,7 @@ impl Session {
         masks::poll(self);
         scene_detect::poll(self);
         silence::poll(self);
+        smart_reframe::poll(self);
         export_tools::pump_queue(self, false);
         panels::log_jobs(self);
         let Some(p) = self.persistence.as_mut() else { return };

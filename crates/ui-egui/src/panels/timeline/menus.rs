@@ -246,7 +246,12 @@ pub(crate) const CLIP_MENU: &[&[(&str, &str)]] = &[
     ],
     &[("Label", "edit.label")],
     &[("Add Marker", "markers.add")],
-    &[("Speed/Duration…", "clip.speedDuration"), ("Scene Edit Detection…", "clip.sceneEditDetection"), ("Remove Silence…", "clip.removeSilence")],
+    &[
+        ("Speed/Duration…", "clip.speedDuration"),
+        ("Scene Edit Detection…", "clip.sceneEditDetection"),
+        ("Remove Silence…", "clip.removeSilence"),
+        ("Smart Reframe…", "clip.smartReframe"),
+    ],
     &[
         ("Frame Hold Options…", "clip.frameHoldOptions"),
         ("Add Frame Hold", "clip.frameHold"),
