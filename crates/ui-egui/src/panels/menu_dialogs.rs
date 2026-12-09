@@ -45,6 +45,7 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "formats.propose" => (tl!("Multi-Format Repurposing"), "formats", tl!("Generate Accepted")),
         "variants.propose" => (tl!("Alternative Edits"), "variants", tl!("Generate Accepted")),
         "assets.list" => (tl!("Media Asset Manager"), "assets", tl!("Search")),
+        "export.preflight" => (tl!("Pre-export check"), "preflight", tl!("Run pre-export check")),
         "file.saveAsTemplate" => (tl!("Save as Template"), "saveTemplate", tl!("Save")),
         "markers.addFlashCue" => (tl!("Flash Cue Marker"), "flashCue", tl!("OK")),
         "help.systemCompatibilityReport" => (tl!("System Compatibility Report"), "systemReport", tl!("Close")),
@@ -87,6 +88,7 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "formats.propose" => "formats.propose",
         "variants.propose" => "variants.propose",
         "assets.list" => "assets.list",
+        "export.preflight" => "export.preflight",
         "file.saveAsTemplate" => "file.saveAsTemplate",
         "markers.addFlashCue" => "markers.addFlashCue",
         "file.newColorMatte" => "file.newColorMatte",
@@ -346,6 +348,14 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
         "assets.list" => {
             let info = s.execute("assets.list", json!({})).unwrap_or_else(|_| json!({"assets": [], "summary": {}}));
             (json!({"query": "", "unusedOnly": false}), info)
+        }
+        "export.preflight" => {
+            // The report is computed up front so critical errors and warnings are
+            // visible before anything is queued (§32); nothing is exported here.
+            let info = s
+                .execute("export.preflight", json!({"preset": "YouTube 1080p Full HD"}))
+                .unwrap_or_else(|e| json!({"ok": false, "critical": [{"message": e.to_string()}], "warnings": []}));
+            (json!({"preset": "YouTube 1080p Full HD", "measureLoudness": false}), info)
         }
         "sequence.normalizeMixTrack" => (json!({"db":0.0}), Value::Null),
         "transcript.removeFillers" => (json!({"preview":true,"includeReview":false}), Value::Null),
@@ -1218,6 +1228,57 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
                 .full_width(),
             ]
         }
+        "export.preflight" => {
+            let mut report = String::new();
+            if info["ok"] == json!(true) {
+                report.push_str(tl!("No critical errors. Warnings, if any, are below; they never block, but they are never silent either."));
+                report.push('\n');
+            }
+            for c in info["critical"].as_array().into_iter().flatten() {
+                report.push_str(&format!("⛔ {}\n", c["message"].as_str().unwrap_or_default()));
+            }
+            for w in info["warnings"].as_array().into_iter().flatten() {
+                report.push_str(&format!("⚠ {}\n", w["message"].as_str().unwrap_or_default()));
+            }
+            let checks = &info["checks"];
+            report.push_str(&format!(
+                "music-guard: {} · missing media: {} · uncertain caption words: {} · loudness normalization: {} (target {} LUFS)",
+                checks["musicGuardViolations"].as_u64().unwrap_or(0),
+                checks["missingMedia"].as_u64().unwrap_or(0),
+                checks["uncertainCaptionWords"].as_u64().unwrap_or(0),
+                if checks["loudness"]["normalizationEnabled"] == json!(true) { "on" } else { "off" },
+                checks["loudness"]["targetLufs"].as_f64().unwrap_or(0.0),
+            ));
+            vec![
+                choice(
+                    "preset",
+                    tl!("Export preset"),
+                    &[
+                        ("YouTube 1080p Full HD", "YouTube 1080p Full HD"),
+                        ("YouTube 2160p 4K Ultra HD", "YouTube 2160p 4K Ultra HD"),
+                        ("YouTube Shorts 1080×1920", "YouTube Shorts 1080×1920"),
+                        ("Instagram Reels 1080×1920", "Instagram Reels 1080×1920"),
+                        ("Facebook Reels 1080×1920", "Facebook Reels 1080×1920"),
+                        ("TikTok 1080×1920", "TikTok 1080×1920"),
+                        ("Square 1080×1080", "Square 1080×1080"),
+                        ("Portrait 1080×1350", "Portrait 1080×1350"),
+                        ("Waveform Audio 48 kHz 24-bit", "Waveform Audio 48 kHz 24-bit"),
+                        ("MP3 48 kHz 320 kbps", "MP3 48 kHz 320 kbps"),
+                    ],
+                    false,
+                ),
+                check("measureLoudness", tl!("Measure source loudness (decodes audio clips)")),
+                Param::custom("preflightReport", "", move |ui, _, _| Text::new(report.clone()).shade(Shade::Muted).show(ui)).full_width(),
+                Param::custom("preflightNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Critical errors (the no-music guard) block queueing unless you explicitly acknowledge them. This check exports nothing."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ]
+        }
         "sequence.simplify" => vec![
             text("name", tl!("Sequence Name")),
             Param::section(tl!("Remove")),
@@ -1698,6 +1759,21 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
             names.join("; "),
             if result["count"].as_u64().unwrap_or(0) > 10 { " …" } else { "" }
         )));
+    }
+    if command == "export.preflight" {
+        // Read-only check; re-run with the chosen preset and report in the status line.
+        let result = app
+            .session
+            .execute(
+                command,
+                json!({"preset": p["preset"].as_str().unwrap_or("YouTube 1080p Full HD"), "measureLoudness": p["measureLoudness"].as_bool().unwrap_or(false)}),
+            )
+            .map_err(|e| e.to_string())?;
+        let critical = result["critical"].as_array().map_or(0, |a| a.len());
+        let warnings = result["warnings"].as_array().map_or(0, |a| a.len());
+        let first =
+            result["critical"][0]["message"].as_str().or_else(|| result["warnings"][0]["message"].as_str()).unwrap_or("no critical errors, no warnings");
+        return Ok(Some(format!("Pre-export check: {critical} critical, {warnings} warning(s). {first}")));
     }
     if command == "sfx.propose" {
         // Preview first (§26 assisted mode): list proposals with evidence, level and

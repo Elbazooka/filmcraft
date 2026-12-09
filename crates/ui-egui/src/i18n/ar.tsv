@@ -1,0 +1,407 @@
+@id	language.name	العربية
+# Arabic (ar) catalog, v1. Columns, separated by a TAB:  context <TAB> source <TAB> translation
+# Format rules are in the header of es.tsv. Coverage is deliberately incremental and honest:
+# the AI Studio surfaces (panel + AI dialogs), the top-level menus and the labels the test
+# suite requires in every catalog. Everything else falls back to English until translated;
+# see docs/arabic-ui-render.md for exactly what is and is not covered. The interface layout
+# is not yet mirrored right-to-left as a whole; Arabic text is shaped by the interface fonts
+# and the AI Studio panel right-aligns when Arabic is shown.
+#
+# Clean-room: every entry was written from the plain meaning of the English text using
+# ordinary Arabic video-editing vocabulary. No proprietary localisation resource, string
+# table or product UI was consulted or copied. Product and technology names (FilmCraft,
+# YouTube, TikTok, LUFS, YuNet…) keep their spelling.
+
+	File	ملف
+	Edit	تحرير
+	Clip	مقطع
+	Sequence	تسلسل
+	Markers	علامات
+	Graphics	رسوميات
+	View	عرض
+	Window	نافذة
+	Help	مساعدة
+	Language	اللغة
+	Preferences	التفضيلات
+	AI Studio	استوديو الذكاء الاصطناعي
+	No-music guard	حارس منع الموسيقى
+	Proposal inbox	صندوق الاقتراحات
+	Inspector	المفتش
+	Media assets	أصول الوسائط
+	Mode and project memory	الوضع وذاكرة المشروع
+	Director proposal types	أنواع اقتراحات المخرج
+	Color Grading	تدرج الألوان
+	Video Scopes	نطاقات الفيديو
+	List Color Grading Presets	عرض إعدادات تدرج الألوان
+	Apply Color Grading Preset	تطبيق إعداد تدرج الألوان
+	Color Grading Preset Thumbnails	صور إعدادات تدرج الألوان المصغرة
+	Toggle Color Grading Section	تبديل قسم تدرج الألوان
+	Color Grading Section	قسم تدرج الألوان
+	Read Video Scopes	قراءة نطاقات الفيديو
+	Color Grading Presets	إعدادات تدرج الألوان
+	Add Color Grading to clip	إضافة تدرج الألوان إلى المقطع
+	For color management parameters, go to the Settings tab in the Color Grading panel.	لإعدادات إدارة الألوان، روح لتبويب الإعدادات في لوحة تدرج الألوان.
+	Ultra Key	مفتاح فائق
+	Warp Stabilizer	مثبت الالتواء
+	Morph Cut	قص التحول
+	Enable External Video Output	تفعيل إخراج الفيديو الخارجي
+	Gaussian Blur	تمويه غاوسي
+	Selection Tool	أداة التحديد
+	Accent colour	لون التمييز
+	Adaptive	تكيفي
+	Add Infographic	إضافة إنفوجرافيك
+	Add Map	إضافة خريطة
+	All	الكل
+	Also clean accepted Shorts (auto fillers + long pauses; review words kept)	نضف الشورتس المقبولة كمان (حشو تلقائي + سكتات طويلة؛ كلمات المراجعة تفضل)
+	Also remove review words (discourse markers like يعني / آه)	شيل كلمات المراجعة كمان (كلمات حشو زي يعني / آه)
+	Alternative Edits	نسخ بديلة
+	Ambience bed per scene (rise / fall / stop)	خلفية صوتية لكل مشهد (تعلى / توطى / تقف)
+	Analyze	تحليل
+	Animation duration	مدة الحركة
+	Any	أي
+	Apply Accepted	تطبيق المقبول
+	Apply Accepted Fixes	تطبيق الإصلاحات المقبولة
+	Apply Default Audio Transition	تطبيق انتقال الصوت الافتراضي
+	Apply Default Video Transition	تطبيق انتقال الفيديو الافتراضي
+	Apply Drift	تطبيق الانجراف
+	Apply Kinetic Style	تطبيق النمط الحركي
+	Apply Parallax	تطبيق البارالاكس
+	Apply Voice Chain	تطبيق سلسلة الصوت
+	Apply a cut at each detected cut point	اعمل قص عند كل نقطة قص مكتشفة
+	Apply accepted	تطبيق المقبول
+	Apply auto-eligible	تطبيق المؤهل تلقائيًا
+	Arab world (الوطن العربي)	الوطن العربي
+	Arabic Highlight	تمييز عربي
+	Arabic Pop	ظهور عربي
+	Arabic Reveal	كشف عربي
+	Arabic country labels	أسماء الدول بالعربي
+	Arabic-Indic (١٢٣)	أرقام عربية مشرقية (١٢٣)
+	As Shot	كما صُوّر
+	Assisted (explicit accept only)	مساعد (قبول صريح فقط)
+	At Unnumbered Markers	عند العلامات غير المرقمة
+	Audio Only	صوت فقط
+	Audio analysis	تحليل الصوت
+	Audio effects	مؤثرات الصوت
+	Auto (by frame shape)	تلقائي (حسب شكل الإطار)
+	Auto (thresholds below)	تلقائي (بالحدود اللي تحت)
+	Auto (vary per clip)	تلقائي (يختلف لكل مقطع)
+	Auto-detect	اكتشاف تلقائي
+	Automate To Sequence	أتمتة إلى التسلسل
+	Background pill behind the spoken word	خلفية مدورة ورا الكلمة المنطوقة
+	Bar chart (أعمدة)	رسم أعمدة
+	Bar label	اسم العمود
+	Bar value	قيمة العمود
+	Callout label (التسمية)	تسمية التنبيه
+	Callout linked to the track (one undo step).	اتربط التنبيه بالمسار (خطوة تراجع واحدة).
+	Calm	هادئ
+	Camera Drift	انجراف الكاميرا
+	Camera Drift applied (one undo step).	اتطبق انجراف الكاميرا (خطوة تراجع واحدة).
+	Camera motion	حركة الكاميرا
+	Camera move	حركة الكاميرا
+	Camera zoom to	زوم الكاميرا إلى
+	Caption style	نمط الكابشن
+	Case Sensitive	حساس لحالة الأحرف
+	Clear rejected proposals	مسح الاقتراحات المرفوضة
+	Clip Names	أسماء المقاطع
+	Clip Names and Markers	أسماء المقاطع والعلامات
+	Clip Overlap	تداخل المقاطع
+	Clip duration	مدة المقطع
+	Clips	مقاطع
+	Close	إغلاق
+	Close the gaps (ripple)	اقفل الفجوات (تموج)
+	Color	اللون
+	Color Matte Color	لون الخلفية الملونة
+	Comments	تعليقات
+	Count from	العد من
+	Count to	العد إلى
+	Counter (عدّاد)	عدّاد
+	Create Search Bin	إنشاء مجلد بحث
+	Create a bin of subclips from each detected cut point	اعمل مجلد مقاطع فرعية من كل نقطة قص مكتشفة
+	Create a clip marker at each detected cut point	اعمل علامة مقطع عند كل نقطة قص مكتشفة
+	Custom	مخصص
+	Custom (below)	مخصص (تحت)
+	Dark (داكن)	داكن
+	Decimals	خانات عشرية
+	Decode Quality	جودة فك الترميز
+	Default	افتراضي
+	Demosaic	إزالة الفسيفساء
+	Description	الوصف
+	Digits	الأرقام
+	Director Proposals	اقتراحات المخرج
+	Disabled clips	مقاطع معطلة
+	Done	تم
+	Download the face model if needed (YuNet, 232 KB, MIT licence)	نزّل نموذج الوش لو محتاج (YuNet، 232 كيلوبايت، ترخيص MIT)
+	Duration	المدة
+	Echo on scary lines	صدى على الجمل المرعبة
+	Edit Offline File	تحرير ملف غير متصل
+	Egypt (مصر)	مصر
+	Empty = project default	فاضي = افتراضي المشروع
+	Empty tracks	مسارات فاضية
+	Everyone (group framing)	الكل (تأطير جماعي)
+	Existing XMP files written by other applications are left unchanged.	ملفات XMP الموجودة من برامج تانية هتفضل زي ما هي.
+	Exposure (stops)	التعريض (وقفات)
+	Face in upper third	الوش في التلت اللي فوق
+	Face track id	رقم مسار الوش
+	Fast (bilinear)	سريع (ثنائي الخطية)
+	Find	بحث
+	Find Repeated Speech	البحث عن كلام مكرر
+	Find in	ابحث في
+	Fixed	ثابت
+	Flash Cue Marker	علامة إشارة فلاش
+	Follow	متابعة
+	Font size	حجم الخط
+	Frame centre	مركز الإطار
+	Frames per Still	إطارات لكل صورة ثابتة
+	Gaps	فجوات
+	Generate Accepted	توليد المقبول
+	Hard floor: deleting spoken words always needs your explicit accept, whatever is stored here.	قاعدة صلبة: حذف كلام منطوق دايمًا محتاج قبولك الصريح، مهما كان المحفوظ هنا.
+	Height	الارتفاع
+	High (gradient-corrected)	عالية (مصححة التدرج)
+	Highlight country (code or name, e.g. EGY / مصر)	الدولة المميزة (كود أو اسم، زي EGY / مصر)
+	Highlight spoken word	تمييز الكلمة المنطوقة
+	Highlighted country	الدولة المميزة
+	Highlights: clipped (highlight recovery is not available yet)	الإضاءات: مقصوصة (استرداد الإضاءات مش متاح لسه)
+	Horizontal	أفقي
+	Horizontal 16:9	أفقي 16:9
+	Horror Narration	تعليق رعب
+	Ignore Audio	تجاهل الصوت
+	Ignore Options	خيارات التجاهل
+	Ignore Video	تجاهل الفيديو
+	Infographic	إنفوجرافيك
+	Insert Edit	تحرير إدراج
+	Intense	قوي
+	Intensity	الشدة
+	Keep	الإبقاء
+	Keep around speech	الإبقاء حول الكلام
+	Keep around speech (s)	الإبقاء حول الكلام (ثانية)
+	Kinetic Captions	كابشن حركي
+	Kinetic caption preset	إعداد الكابشن الحركي
+	Label (التسمية)	التسمية
+	Label offset X	إزاحة التسمية X
+	Label offset Y	إزاحة التسمية Y
+	Link Callout	ربط التنبيه
+	Link Callout to Track	ربط التنبيه بالمسار
+	Log Note	ملحوظة سجل
+	Main subject (auto, per shot)	الموضوع الرئيسي (تلقائي، لكل لقطة)
+	Map	خريطة
+	Match	مطابقة
+	Measures the clips' source audio. Quiet music or ambience counts as silence; preview first on music.	بيقيس صوت مصدر المقاطع. الموسيقى أو الخلفية الهادية بتتحسب صمت؛ عاين الأول لو في موسيقى.
+	Media Asset Manager	مدير أصول الوسائط
+	Media Name	اسم الوسائط
+	Method	الطريقة
+	Middle East (الشرق الأوسط)	الشرق الأوسط
+	Milestone	محطة
+	Minimal (بسيط)	بسيط
+	Minimum silence	أقل صمت
+	Minimum silence (s)	أقل صمت (ثانية)
+	Mix	مكس
+	Mode	الوضع
+	Mode and preferences saved in the project.	اتحفظ الوضع والتفضيلات في المشروع.
+	Move clips to the lowest track possible	انقل المقاطع لأوطى مسار ممكن
+	Multi-Format Repurposing	تعدد الصيغ
+	Name	الاسم
+	Narration Polish	تنقية التعليق
+	New Color Matte	خلفية ملونة جديدة
+	No SFX proposals found (transcribe first).	مفيش اقتراحات مؤثرات (فرّغ الصوت الأول).
+	No SFX proposals found.	مفيش اقتراحات مؤثرات.
+	No Shorts candidates found (transcribe first, or the video is too short).	مفيش مرشحين شورتس (فرّغ الصوت الأول، أو الفيديو قصير قوي).
+	No Shorts candidates found.	مفيش مرشحين شورتس.
+	No candidate accepted; nothing generated.	مفيش مرشح مقبول؛ متولدش حاجة.
+	No candidate accepted; nothing removed.	مفيش مرشح مقبول؛ متشالش حاجة.
+	No director proposals found (transcribe first).	مفيش اقتراحات مخرج (فرّغ الصوت الأول).
+	No director proposals found.	مفيش اقتراحات مخرج.
+	No emphasis proposals found (transcribe first).	مفيش اقتراحات تأكيد (فرّغ الصوت الأول).
+	No emphasis proposals found.	مفيش اقتراحات تأكيد.
+	No face track found in the selected clip(s).	مفيش مسار وش في المقطع المحدد.
+	No filler words found.	مفيش كلمات حشو.
+	No fix accepted; nothing applied.	مفيش إصلاح مقبول؛ متطبقش حاجة.
+	No format ticked; nothing generated.	مفيش صيغة متعلم عليها؛ متولدش حاجة.
+	No pacing risks found (transcribe first).	مفيش مخاطر إيقاع (فرّغ الصوت الأول).
+	No pacing risks found.	مفيش مخاطر إيقاع.
+	No pending proposals.	مفيش اقتراحات معلقة.
+	No proposal accepted; nothing applied.	مفيش اقتراح مقبول؛ متطبقش حاجة.
+	No repeated speech found.	مفيش كلام مكرر.
+	No silence found with these settings.	مفيش صمت بالإعدادات دي.
+	No variant accepted; nothing generated.	مفيش نسخة مقبولة؛ متولدش حاجة.
+	No zoom	من غير زوم
+	None	لا شيء
+	Normalize Mix Track	توحيد مستوى مسار المكس
+	Normalize Mix Track to	توحيد مستوى مسار المكس إلى
+	OK	موافق
+	Off (static captions)	إيقاف (كابشن ثابت)
+	One face track (id from Preview)	مسار وش واحد (الرقم من المعاينة)
+	One inbox over the director, Shorts, pacing, SFX, silence, filler, duplicate, multi-format and alternative-edit engines. Assisted mode applies nothing without your accept; deleting spoken words is never auto-applied; no music ever (SFX/ambience only).	صندوق واحد لمحركات المخرج والشورتس والإيقاع والمؤثرات والصمت والحشو والتكرار وتعدد الصيغ والنسخ البديلة. الوضع المساعد مبيطبقش حاجة من غير قبولك؛ حذف كلام منطوق مستحيل يبقى تلقائي؛ ومفيش موسيقى أبدًا (مؤثرات وخلفية بس).
+	Operator	المشغل
+	Ordering	الترتيب
+	Orientation	الاتجاه
+	Output color space: scene-linear Rec. 709	مساحة ألوان الإخراج: Rec. 709 خطية المشهد
+	Overwrite Edit	تحرير كتابة فوق
+	Pacing & Retention	الإيقاع والاحتفاظ
+	Pan down (لتحت)	تحريك لتحت
+	Pan left (شمال)	تحريك شمال
+	Pan right (يمين)	تحريك يمين
+	Pan travel	مسافة التحريك
+	Pan up (لفوق)	تحريك لفوق
+	Parallax Layers	طبقات البارالاكس
+	Parallax applied (one undo step).	اتطبق البارالاكس (خطوة تراجع واحدة).
+	Parallax strength	قوة البارالاكس
+	Parchment (ورقي)	ورقي
+	Path smoothing	تنعيم المسار
+	Percent	النسبة
+	Percentage ring (نسبة)	حلقة نسبة
+	Pin 1 (gazetteer place, e.g. Cairo / القاهرة)	دبوس 1 (مكان من القاموس، زي Cairo / القاهرة)
+	Pin 2 (optional)	دبوس 2 (اختياري)
+	Pins	دبابيس
+	Placement	الموضع
+	Pop spoken word	إبراز الكلمة المنطوقة
+	Prefix (before the number)	بادئة (قبل الرقم)
+	Presenter	مقدم
+	Preset	الإعداد
+	Preview only (don't add yet)	معاينة بس (متضفش لسه)
+	Preview only (don't apply yet)	معاينة بس (متطبقش لسه)
+	Preview only (don't cut yet)	معاينة بس (متقصش لسه)
+	Preview only (don't generate yet)	معاينة بس (متولدش لسه)
+	Preview only (don't reframe yet)	معاينة بس (متعيدش التأطير لسه)
+	Project	المشروع
+	Project Settings	إعدادات المشروع
+	Properties	الخصائص
+	Proposals touching these clips are excluded. Detection is by type, track and name heuristics — not audio classification.	الاقتراحات اللي بتلمس المقاطع دي مستبعدة. الاكتشاف بالنوع والمسار والاسم — مش تصنيف صوتي.
+	Provenance is stated, never invented: user-provided media has no recorded licence. Missing media relinks via Link Media. Full inventory: File ▸ Media Asset Manager… or the assets.list command.	المصدر بيتصرح بيه ومبيتخترعش: وسائطك ملهاش ترخيص مسجل. الوسائط المفقودة بتتربط من ربط الوسائط. الجرد الكامل: ملف ▸ مدير أصول الوسائط… أو أمر assets.list.
+	Punch zoom	زوم التأكيد
+	Punch-In on Emphasis	زوم عند التأكيد
+	Read-only aggregation of the existing engines; confidence is an uncalibrated proxy, never 100%.	تجميع للقراءة بس من المحركات الموجودة؛ الثقة مؤشر غير معاير، ومش 100% أبدًا.
+	Recognize when different speakers are talking	ميّز لما متكلمين مختلفين يتكلموا
+	Refresh proposals and inspector	تحديث الاقتراحات والمفتش
+	Refresh to analyse the active sequence. Nothing is analysed until you ask.	حدّث عشان تحلل التسلسل النشط. مفيش حاجة بتتحلل غير لما تطلب.
+	Refresh to inspect the selected clip or sequence.	حدّث عشان تفتش المقطع أو التسلسل المحدد.
+	Refresh to inventory project media: usage, unused, missing, duplicates and provenance.	حدّث عشان تجرد وسائط المشروع: الاستخدام، غير المستخدم، المفقود، المكرر والمصدر.
+	Region	المنطقة
+	Reject	رفض
+	Remove	إزالة
+	Remove Accepted	إزالة المقبول
+	Remove Filler Words	إزالة كلمات الحشو
+	Remove Fillers	إزالة الحشو
+	Remove Silence	إزالة الصمت
+	Remove Silence: analysing in the background (see Progress)	إزالة الصمت: بيحلل في الخلفية (شوف التقدم)
+	Remove accepted even if audio could not be verified (I reviewed them)	شيل المقبول حتى لو الصوت متأكدش (أنا راجعتهم)
+	Remove silence at the end	شيل الصمت في الآخر
+	Remove silence at the start	شيل الصمت في الأول
+	Reset mode and preferences	تصفير الوضع والتفضيلات
+	Reset to As Shot	رجوع لكما صُوّر
+	Reset to Assisted defaults.	اتصفر لافتراضيات الوضع المساعد.
+	Responsive	متجاوب
+	Reveal as spoken	الكشف مع النطق
+	Right-to-left labels (Arabic)	تسميات من اليمين لليسار (عربي)
+	Right-to-left layout (Arabic)	تخطيط من اليمين لليسار (عربي)
+	Riser / hit / heartbeat on emphasis	رايزر / ضربة / نبض عند التأكيد
+	Route	المسار
+	Route from (optional)	المسار من (اختياري)
+	Route to (optional)	المسار إلى (اختياري)
+	SFX Intelligence	ذكاء المؤثرات
+	SFX intensity	شدة المؤثرات
+	Safe zone	منطقة الأمان
+	Save	حفظ
+	Save as Template	حفظ كقالب
+	Save mode and preferences	حفظ الوضع والتفضيلات
+	Scene	المشهد
+	Scene Edit Detection	اكتشاف قص المشاهد
+	Scene Edit Detection: analysing in the background (see Progress)	اكتشاف قص المشاهد: بيحلل في الخلفية (شوف التقدم)
+	Search	بحث
+	Search name or path	ابحث بالاسم أو المسار
+	Select a narration clip first.	حدد مقطع تعليق الأول.
+	Selection Order	ترتيب التحديد
+	Sensitivity	الحساسية
+	Sequence Name	اسم التسلسل
+	Sequentially	بالتتابع
+	Shorts / Reels / TikTok (9:16)	شورتس / ريلز / تيك توك (9:16)
+	Shorts Generator	مولّد الشورتس
+	Shorts Highlight (9:16 safe zone)	تمييز الشورتس (منطقة أمان 9:16)
+	Shot/Take	لقطة/محاولة
+	Show modern-borders note on the map	إظهار ملحوظة الحدود الحديثة على الخريطة
+	Silence below	الصمت تحت
+	Silence below (dB)	الصمت تحت (ديسيبل)
+	Simplify	تبسيط
+	Simplify Sequence	تبسيط التسلسل
+	Slow pan down	تحريك بطيء لتحت
+	Slow pan left	تحريك بطيء شمال
+	Slow pan right	تحريك بطيء يمين
+	Slow pan up	تحريك بطيء لفوق
+	Slow zoom	زوم بطيء
+	Slow zoom in	زوم بطيء للداخل
+	Slow zoom out	زوم بطيء للخارج
+	Smart Reframe	إعادة تأطير ذكية
+	Smart Reframe: analysing in the background (see Progress)	إعادة تأطير ذكية: بيحلل في الخلفية (شوف التقدم)
+	Sort Order	ترتيب الفرز
+	Source Settings	إعدادات المصدر
+	Source line (المصدر, optional)	سطر المصدر (اختياري)
+	Square 1:1	مربع 1:1
+	Standard	قياسي
+	Stored in this project file. Last-used dialog values are learned from your explicit applies and offered as defaults.	محفوظ في ملف المشروع ده. آخر قيم استخدمتها بتتعلم من تطبيقاتك الصريحة وتتعرض كافتراضي.
+	Style	النمط
+	Subtle	هادئ
+	Suffix (unit after the number, e.g. مشترك)	لاحقة (وحدة بعد الرقم، زي مشترك)
+	System Compatibility Report	تقرير توافق النظام
+	Tape Name	اسم الشريط
+	Target Loudness (LUFS)	مستوى الصوت المستهدف (LUFS)
+	Target aspect	نسبة العرض المستهدفة
+	Temperature (K)	الحرارة (K)
+	Template Name	اسم القالب
+	Text (graphics and captions)	النص (رسوميات وكابشن)
+	Threshold	الحد
+	Tick Accept on the proposals to apply first.	علّم على قبول الاقتراحات اللي هتطبقها الأول.
+	Timeline	الخط الزمني
+	Timeline (خط زمني)	خط زمني
+	Tint	الصبغة
+	Title (العنوان)	العنوان
+	Tone	النغمة
+	Transcribe	تفريغ
+	Transcribe Sequence	تفريغ التسلسل
+	Transitions	الانتقالات
+	Type	النوع
+	Underline uncertain words for review	تسطير الكلمات غير المؤكدة للمراجعة
+	Unused only	غير المستخدم بس
+	Update Metadata	تحديث البيانات الوصفية
+	Vertical	عمودي
+	Vertical 4:5	عمودي 4:5
+	Vertical 9:16	عمودي 9:16
+	Video Only	فيديو فقط
+	Video and Audio	فيديو وصوت
+	Video effects	مؤثرات الفيديو
+	Voice Chain (Audio Intelligence)	سلسلة الصوت (ذكاء الصوت)
+	Western (123)	أرقام غربية (123)
+	White Balance	توازن الأبيض
+	White balance	توازن الأبيض
+	Whoosh on transitions	ووش عند الانتقالات
+	Width	العرض
+	Word treatment	معالجة الكلمة
+	World (العالم)	العالم
+	Year	السنة
+	Zoom amount	مقدار الزوم
+	As shot: {temperature} K, tint {tint}	كما صُوّر: {temperature} K، الصبغة {tint}
+	Audio on track {t}	الصوت على المسار {t}
+	Auto-accept {label}	قبول تلقائي: {label}
+	Match {n} of {total}	مطابقة {n} من {total}
+	Saved template {path}	اتحفظ القالب {path}
+	To {name}	إلى {name}
+	Write the metadata of the selected clip(s) ({n}) to XMP files next to their media?	تكتب البيانات الوصفية للمقاطع المحددة ({n}) في ملفات XMP جنب وسائطها؟
+	{label} threshold (0–0.97)	حد {label} (0–0.97)
+	{name} (Simplified)	{name} (مبسط)
+	Interface Language	لغة الواجهة
+	System Language	لغة النظام
+	General	عام
+	Export	تصدير
+	Render	رندر
+	Render queue	قائمة الرندر
+	Pre-export check	فحص قبل التصدير
+	Run pre-export check	تشغيل فحص قبل التصدير
+	Queue export	إضافة التصدير للقائمة
+	Acknowledge warnings and export anyway	أقر بالتحذيرات وصدّر على أي حال
+	Export preset	إعداد التصدير
+	no Arabic font is installed on this system; the interface stays in English	مفيش خط عربي متسطب على النظام ده؛ الواجهة هتفضل بالإنجليزي
+	the installed fonts cannot draw this language; the interface stays in English	الخطوط المتسطبة مش قادرة ترسم اللغة دي؛ الواجهة هتفضل بالإنجليزي
+	Measure source loudness (decodes audio clips)	قياس مستوى صوت المصدر (بيفك ترميز مقاطع الصوت)
+	No critical errors. Warnings, if any, are below; they never block, but they are never silent either.	مفيش أخطاء حرجة. التحذيرات، لو في، تحت؛ عمرها ما بتمنع، بس عمرها ما بتتسكت عليها.
+	Critical errors (the no-music guard) block queueing unless you explicitly acknowledge them. This check exports nothing.	الأخطاء الحرجة (حارس منع الموسيقى) بتمنع الإضافة للقائمة غير لو أقرّيت بيها صراحة. الفحص ده مبيصدّرش حاجة.
+	Read-only inventory. Provenance is stated, never invented: user-provided media has no recorded licence — verify before publishing. Missing media relinks via Link Media / media.relink.	جرد للقراءة بس. المصدر بيتصرح بيه ومبيتخترعش: وسائطك ملهاش ترخيص مسجل — اتأكد قبل النشر. الوسائط المفقودة بتتربط من ربط الوسائط.
+	Interface language (this project)	لغة الواجهة (المشروع ده)
+	Social and YouTube presets normalize loudness to −14 LUFS. The check reports music-guard critical errors, missing media, uncertain captions and loudness before anything is queued.	إعدادات السوشيال ويوتيوب بتوحد مستوى الصوت على −14 LUFS. الفحص بيبلغ عن أخطاء حارس الموسيقى الحرجة والوسائط المفقودة والكابشن غير المؤكد ومستوى الصوت قبل ما أي حاجة تدخل القائمة.

@@ -998,3 +998,66 @@ fn display_guard_catches_retired_marks_without_banning_descriptive_terms() {
         assert_eq!(retired_feature_label(label), None, "{label}");
     }
 }
+
+/// Arabic v1 (spec §30): the catalog covers the AI Studio surfaces and the
+/// top-level menus; anything else falls back to English (documented, not faked).
+#[test]
+fn arabic_catalog_covers_ai_surfaces_and_menus() {
+    let ar = code_lang("ar").expect("Arabic is offered");
+    assert_eq!(code(ar), "ar");
+    assert_eq!(lang_for_pref("ar", &[]), ar, "the saved preference resolves to Arabic");
+    for key in [
+        // top-level menus
+        "File",
+        "Edit",
+        "Clip",
+        "Sequence",
+        "Markers",
+        "Graphics",
+        "View",
+        "Window",
+        "Help",
+        "Language",
+        // AI Studio panel
+        "AI Studio",
+        "No-music guard",
+        "Proposal inbox",
+        "Inspector",
+        "Media assets",
+        "Mode and project memory",
+        "Director proposal types",
+        "Refresh proposals and inspector",
+        "Apply accepted",
+        "Reject",
+        // AI dialogs
+        "Remove Silence",
+        "Smart Reframe",
+        "Camera Drift",
+        "Punch-In on Emphasis",
+        "Parallax Layers",
+        "Link Callout to Track",
+        "Remove Filler Words",
+        "Find Repeated Speech",
+        "Kinetic Captions",
+        "Infographic",
+        "Map",
+        "Director Proposals",
+        "Shorts Generator",
+        "Pacing & Retention",
+        "Voice Chain (Audio Intelligence)",
+        "SFX Intelligence",
+        "Multi-Format Repurposing",
+        "Alternative Edits",
+        "Media Asset Manager",
+        "Pre-export check",
+        "Export preset",
+        "Queue export",
+        "Acknowledge warnings and export anyway",
+        "Interface language (this project)",
+    ] {
+        let shown = I18N.get(ar, "", key).unwrap_or_else(|| panic!("ar: missing {key}"));
+        assert!(!shown.is_empty() && shown != key, "ar: {key} is translated");
+    }
+    // Untranslated strings fall back to English rather than disappearing.
+    assert_eq!(I18N.t(ar, "Some String With No Arabic Entry"), "Some String With No Arabic Entry");
+}

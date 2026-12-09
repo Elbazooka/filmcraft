@@ -139,6 +139,10 @@ fn clamp_threshold(value: f64) -> f64 {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AiPreferences {
+    /// Interface language this project prefers (spec §30): `system` (the app setting
+    /// decides), `en` or `ar`. Stored with the project; choosing it in the AI Studio
+    /// panel also switches the app language, which persists in app settings.
+    pub interface_language: String,
     /// Caption style/preset name offered first by caption dialogs. Empty = project default.
     pub caption_style: String,
     /// SFX intensity: `subtle`, `standard` or `intense`.
@@ -157,6 +161,7 @@ pub struct AiPreferences {
 impl Default for AiPreferences {
     fn default() -> Self {
         Self {
+            interface_language: "system".into(),
             caption_style: String::new(),
             sfx_intensity: "standard".into(),
             silence_threshold_db: -45.0,
@@ -178,6 +183,11 @@ impl AiPreferences {
     }
 
     fn normalized(mut self) -> Self {
+        self.interface_language = match self.interface_language.trim().to_ascii_lowercase().as_str() {
+            "en" => "en".into(),
+            "ar" => "ar".into(),
+            _ => "system".into(),
+        };
         self.caption_style = self.caption_style.trim().chars().take(120).collect();
         self.sfx_intensity = match self.sfx_intensity.trim().to_ascii_lowercase().as_str() {
             "subtle" => "subtle".into(),

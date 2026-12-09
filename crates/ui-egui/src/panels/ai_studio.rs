@@ -22,9 +22,9 @@ use std::collections::{BTreeMap, HashSet};
 
 use craft::ui::buttons::Button;
 use craft::ui::choice::Switch;
-use craft::ui::contract::{Bind, Entry, Gap, Pad, Props as _, Scroll, Show as _, ShowContainer as _, Sizing};
+use craft::ui::contract::{Bind, Entry, Gap, Pad, Props as _, RowAlign, Scroll, Show as _, ShowContainer as _, Sizing};
 use craft::ui::display::{Divider, Shade, Text};
-use craft::ui::layout_components::Stack;
+use craft::ui::layout_components::{Row, Stack};
 use craft::ui::pickers::Select;
 use craft::ui::style::TypeRole;
 use craft::ui::text::{NumberField, TextField};
@@ -47,6 +47,7 @@ const OPERATIONS: &[(&str, &str)] = &[
 
 #[derive(Clone, Debug)]
 pub struct Draft {
+    pub interface_language: String,
     pub mode: String,
     pub thresholds: BTreeMap<String, Option<f64>>,
     pub caption_style: String,
@@ -61,6 +62,7 @@ pub struct Draft {
 impl Default for Draft {
     fn default() -> Self {
         Self {
+            interface_language: "system".into(),
             mode: "assisted".into(),
             thresholds: BTreeMap::new(),
             caption_style: String::new(),
@@ -78,6 +80,9 @@ impl Default for Draft {
 /// ticked accepts, the preference draft and a status line.
 #[derive(Clone, Debug, Default)]
 pub struct State {
+    pub render_preset: String,
+    pub render_acknowledge: bool,
+    pub render_status: String,
     pub inbox: Option<Value>,
     pub inspector: Option<Value>,
     pub assets: Option<Value>,
@@ -102,6 +107,7 @@ fn load_draft(app: &mut FilmcraftApp) {
         director_toggles.insert((*kind).to_string(), settings.preferences.director_enabled(kind));
     }
     app.ui.ai_studio.draft = Draft {
+        interface_language: settings.preferences.interface_language.clone(),
         mode: settings.mode.name().to_string(),
         thresholds,
         caption_style: settings.preferences.caption_style.clone(),
@@ -144,14 +150,35 @@ fn refresh(app: &mut FilmcraftApp) {
     }
 }
 
+/// Arabic (spec §30) reads right-to-left: this panel's text rows align to the
+/// right edge. The interface as a whole is not yet mirrored; see
+/// `docs/arabic-ui-render.md` for the honest scope.
+fn rtl_row(ui: &mut egui::Ui, show: impl FnOnce(&mut egui::Ui)) {
+    if crate::i18n::is_rtl() {
+        let mut show = Some(show);
+        Row::new().fill_width().align(RowAlign::End).show(ui, |ui, _| {
+            if let Some(show) = show.take() {
+                show(ui);
+            }
+        });
+    } else {
+        show(ui);
+    }
+}
 fn line(ui: &mut egui::Ui, text: String) {
-    Text::new(text).show(ui);
+    rtl_row(ui, |ui| {
+        Text::new(text).show(ui);
+    });
 }
 fn muted(ui: &mut egui::Ui, text: String) {
-    Text::new(text).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+    rtl_row(ui, |ui| {
+        Text::new(text).role(TypeRole::Caption).shade(Shade::Muted).show(ui);
+    });
 }
 fn heading(ui: &mut egui::Ui, text: &'static str) {
-    Text::new(crate::i18n::t(text)).role(TypeRole::Heading).show(ui);
+    rtl_row(ui, |ui| {
+        Text::new(crate::i18n::t(text)).role(TypeRole::Heading).show(ui);
+    });
 }
 
 /// Shows the AI Studio inbox, inspector and project-memory editor.
@@ -453,12 +480,101 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) {
                 }
             }
 
+            // ---- render presets, pre-export check, queue (§27 + §32)
+            heading(ui, "Render");
+            if app.ui.ai_studio.render_preset.is_empty() {
+                app.ui.ai_studio.render_preset = "YouTube 1080p Full HD".into();
+            }
+            let render_presets: Vec<Entry<String>> = [
+                "YouTube 1080p Full HD",
+                "YouTube 2160p 4K Ultra HD",
+                "YouTube Shorts 1080×1920",
+                "Instagram Reels 1080×1920",
+                "Facebook Reels 1080×1920",
+                "TikTok 1080×1920",
+                "Square 1080×1080",
+                "Portrait 1080×1350",
+                "Waveform Audio 48 kHz 24-bit",
+                "MP3 48 kHz 320 kbps",
+            ]
+            .iter()
+            .map(|name| Entry::new((*name).to_string(), (*name).to_string()))
+            .collect();
+            Select::new(tl!("Export preset"), Bind::bound(&mut app.ui.ai_studio.render_preset), &render_presets)
+                .sizing(Sizing::FillWidth)
+                .automation_key("aiStudio.renderPreset")
+                .show(ui);
+            muted(
+                ui,
+                tl!("Social and YouTube presets normalize loudness to −14 LUFS. The check reports music-guard critical errors, missing media, uncertain captions and loudness before anything is queued.")
+                    .into(),
+            );
+            if Button::new(tl!("Run pre-export check"))
+                .sizing(Sizing::FillWidth)
+                .automation_key("aiStudio.preflight")
+                .show(ui)
+                .clicked()
+            {
+                let preset = app.ui.ai_studio.render_preset.clone();
+                match app.session.execute("export.preflight", json!({"preset": preset, "measureLoudness": true})) {
+                    Ok(r) => {
+                        let critical = r["critical"].as_array().map_or(0, |a| a.len());
+                        let warnings = r["warnings"].as_array().map_or(0, |a| a.len());
+                        let first = r["critical"][0]["message"]
+                            .as_str()
+                            .or_else(|| r["warnings"][0]["message"].as_str())
+                            .unwrap_or("no critical errors, no warnings")
+                            .to_string();
+                        app.ui.ai_studio.render_status = format!("Pre-export check: {critical} critical, {warnings} warning(s). {first}");
+                    }
+                    Err(e) => app.ui.ai_studio.render_status = e.to_string(),
+                }
+            }
+            Switch::new(Bind::bound(&mut app.ui.ai_studio.render_acknowledge))
+                .label(tl!("Acknowledge warnings and export anyway"))
+                .automation_key("aiStudio.renderAcknowledge")
+                .show(ui);
+            if Button::new(tl!("Queue export"))
+                .sizing(Sizing::FillWidth)
+                .automation_key("aiStudio.queueExport")
+                .show(ui)
+                .clicked()
+            {
+                let preset = app.ui.ai_studio.render_preset.clone();
+                let acknowledge = app.ui.ai_studio.render_acknowledge;
+                match app.session.execute(
+                    "export.queue.add",
+                    json!({"preset": preset, "start": true, "acknowledgeWarnings": acknowledge}),
+                ) {
+                    Ok(r) => {
+                        let added = r["added"].as_array().map_or(0, |a| a.len());
+                        let warnings = r["preflight"][0]["warnings"].as_array().map_or(0, |a| a.len());
+                        app.ui.ai_studio.render_status =
+                            format!("Queued {added} export(s) ({warnings} pre-export warning(s)); progress in the Export queue.");
+                        app.ui.ai_studio.render_acknowledge = false;
+                    }
+                    Err(e) => app.ui.ai_studio.render_status = e.to_string(),
+                }
+            }
+            if !app.ui.ai_studio.render_status.is_empty() {
+                muted(ui, app.ui.ai_studio.render_status.clone());
+            }
+
             // ---- mode, thresholds, project memory
             heading(ui, "Mode and project memory");
             muted(
                 ui,
                 tl!("Stored in this project file. Last-used dialog values are learned from your explicit applies and offered as defaults.").into(),
             );
+            let languages = vec![
+                Entry::new("system".to_string(), tl!("System Language").to_string()),
+                Entry::new("en".to_string(), "English".to_string()),
+                Entry::new("ar".to_string(), "العربية".to_string()),
+            ];
+            Select::new(tl!("Interface language (this project)"), Bind::bound(&mut app.ui.ai_studio.draft.interface_language), &languages)
+                .sizing(Sizing::FillWidth)
+                .automation_key("aiStudio.interfaceLanguage")
+                .show(ui);
             let modes = vec![
                 Entry::new("assisted".to_string(), tl!("Assisted (explicit accept only)").to_string()),
                 Entry::new("auto".to_string(), tl!("Auto (thresholds below)").to_string()),
@@ -576,6 +692,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) {
                     "mode": draft.mode,
                     "thresholds": thresholds,
                     "preferences": {
+                        "interfaceLanguage": draft.interface_language,
                         "captionStyle": draft.caption_style,
                         "sfxIntensity": draft.sfx_intensity,
                         "silenceThresholdDb": draft.silence_threshold_db,
@@ -587,8 +704,22 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) {
                 });
                 match app.session.execute("ai.preferences.set", params) {
                     Ok(_) => {
+                        // The project's language choice also switches the app language
+                        // (persisted in app settings); `system` leaves it alone.
+                        let lang_cmd = match draft.interface_language.as_str() {
+                            "ar" => Some("app.language.arabic"),
+                            "en" => Some("app.language.english"),
+                            _ => None,
+                        };
+                        let mut language_error = None;
+                        if let Some(cmd) = lang_cmd {
+                            let ctx = ui.ctx().clone();
+                            if let Err(e) = crate::menus::invoke(app, &ctx, cmd, json!({})) {
+                                language_error = Some(e);
+                            }
+                        }
                         refresh(app);
-                        app.ui.ai_studio.status = tl!("Mode and preferences saved in the project.").into();
+                        app.ui.ai_studio.status = language_error.unwrap_or_else(|| tl!("Mode and preferences saved in the project.").into());
                     }
                     Err(e) => app.ui.ai_studio.status = e.to_string(),
                 }

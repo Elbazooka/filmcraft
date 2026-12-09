@@ -64,10 +64,24 @@ pub const SHORT_FORM_LUFS: f64 = -14.0;
 /// True-peak ceiling of the short-form presets, headroom for the platforms' own AAC encode.
 pub const SHORT_FORM_PEAK_DBTP: f64 = -1.0;
 
+/// H.264 at the sequence's frame rate, scaled to fill, loudness normalized to
+/// [`SHORT_FORM_LUFS`] with a [`SHORT_FORM_PEAK_DBTP`] ceiling: the social delivery
+/// shape (spec §27), whatever the frame size.
+fn social(size: (u32, u32), kbps: u32, max_kbps: u32) -> ExportSettings {
+    let loudness = LoudnessNormalization { enabled: true, target_lufs: SHORT_FORM_LUFS, true_peak_dbtp: SHORT_FORM_PEAK_DBTP };
+    ExportSettings { scaling: Scaling::ScaleToFill, effects: ExportEffects { loudness, ..Default::default() }, ..h264(Some(size), kbps, max_kbps) }
+}
+
 /// H.264 1080×1920 (9:16) at the sequence's frame rate, scaled to fill, loudness normalized.
 fn short_form(kbps: u32, max_kbps: u32) -> ExportSettings {
+    social((1080, 1920), kbps, max_kbps)
+}
+
+/// H.264 landscape at the sequence's frame rate, scaled to fit (never cropped),
+/// loudness normalized to [`SHORT_FORM_LUFS`]: the long-form delivery shape (§27).
+fn long_form(size: (u32, u32), kbps: u32, max_kbps: u32) -> ExportSettings {
     let loudness = LoudnessNormalization { enabled: true, target_lufs: SHORT_FORM_LUFS, true_peak_dbtp: SHORT_FORM_PEAK_DBTP };
-    ExportSettings { scaling: Scaling::ScaleToFill, effects: ExportEffects { loudness, ..Default::default() }, ..h264(Some((1080, 1920)), kbps, max_kbps) }
+    ExportSettings { effects: ExportEffects { loudness, ..Default::default() }, ..h264(Some(size), kbps, max_kbps) }
 }
 
 fn adaptive(bpp: f32) -> ExportSettings {
@@ -141,8 +155,18 @@ pub fn builtin_presets() -> Vec<ExportPreset> {
         p("Match Source – Adaptive Low Bitrate", ms, "H.264 at the sequence's frame size and rate; 0.05 bits per pixel", adaptive(0.05)),
         p("High Quality 1080p HD", web, "H.264 1920×1080, VBR 1 pass, 20 Mbps target, AAC 320 kbps", h264(Some((1920, 1080)), 20_000, 24_000)),
         p("High Quality 2160p 4K", web, "H.264 3840×2160, VBR 1 pass, 60 Mbps target, AAC 320 kbps", h264(Some((3840, 2160)), 60_000, 72_000)),
-        p("YouTube 1080p Full HD", web, "H.264 1920×1080 for video sharing sites, VBR 1 pass, 16 Mbps", h264(Some((1920, 1080)), 16_000, 20_000)),
-        p("YouTube 2160p 4K Ultra HD", web, "H.264 3840×2160 for video sharing sites, VBR 1 pass, 45 Mbps", h264(Some((3840, 2160)), 45_000, 54_000)),
+        p(
+            "YouTube 1080p Full HD",
+            web,
+            "H.264 1920×1080 for video sharing sites, VBR 1 pass, 16 Mbps, loudness normalized to −14 LUFS",
+            long_form((1920, 1080), 16_000, 20_000),
+        ),
+        p(
+            "YouTube 2160p 4K Ultra HD",
+            web,
+            "H.264 3840×2160 for video sharing sites, VBR 1 pass, 45 Mbps, loudness normalized to −14 LUFS",
+            long_form((3840, 2160), 45_000, 54_000),
+        ),
         p(
             "Vimeo 1080p Full HD",
             web,
@@ -168,6 +192,24 @@ pub fn builtin_presets() -> Vec<ExportPreset> {
             web,
             "H.264 9:16 portrait, scaled to fill, VBR 1 pass, 12 Mbps, loudness normalized to −14 LUFS",
             short_form(12_000, 16_000),
+        ),
+        p(
+            "Facebook Reels 1080×1920",
+            web,
+            "H.264 9:16 portrait, scaled to fill, VBR 1 pass, 10 Mbps, loudness normalized to −14 LUFS",
+            short_form(10_000, 12_000),
+        ),
+        p(
+            "Square 1080×1080",
+            web,
+            "H.264 1:1 square, scaled to fill, VBR 1 pass, 10 Mbps, loudness normalized to −14 LUFS",
+            social((1080, 1080), 10_000, 12_000),
+        ),
+        p(
+            "Portrait 1080×1350",
+            web,
+            "H.264 4:5 portrait, scaled to fill, VBR 1 pass, 10 Mbps, loudness normalized to −14 LUFS",
+            social((1080, 1350), 10_000, 12_000),
         ),
         p("Apple ProRes 422 HQ", bc, "QuickTime, ProRes 422 HQ, 24-bit 48 kHz PCM", mov(Format::ProRes, "hq")),
         p("Apple ProRes 422", bc, "QuickTime, ProRes 422, 24-bit 48 kHz PCM", mov(Format::ProRes, "standard")),
@@ -271,4 +313,46 @@ pub fn builtin_presets() -> Vec<ExportPreset> {
 pub fn find_builtin(name: &str) -> Option<ExportPreset> {
     let k = preset_key(name);
     builtin_presets().into_iter().find(|p| preset_key(&p.name) == k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Spec §27 delivery presets: every social/YouTube shape exists with sane
+    /// dimensions/bitrates and −14 LUFS loudness normalization stated.
+    #[test]
+    fn social_and_youtube_presets_are_sane() {
+        for (name, size) in [
+            ("YouTube 1080p Full HD", (1920, 1080)),
+            ("YouTube 2160p 4K Ultra HD", (3840, 2160)),
+            ("YouTube Shorts 1080×1920", (1080, 1920)),
+            ("Instagram Reels 1080×1920", (1080, 1920)),
+            ("Facebook Reels 1080×1920", (1080, 1920)),
+            ("TikTok 1080×1920", (1080, 1920)),
+            ("Square 1080×1080", (1080, 1080)),
+            ("Portrait 1080×1350", (1080, 1350)),
+        ] {
+            let preset = find_builtin(name).unwrap_or_else(|| panic!("{name} exists"));
+            let s = &preset.settings;
+            assert_eq!(s.frame_size, Some(size), "{name} size");
+            assert!(s.bitrate_kbps >= 8_000 && s.max_bitrate_kbps.is_some_and(|m| m >= s.bitrate_kbps), "{name} bitrate");
+            assert!(s.effects.loudness.enabled, "{name} normalizes loudness");
+            assert_eq!(s.effects.loudness.target_lufs, SHORT_FORM_LUFS, "{name} loudness target");
+            assert_eq!(s.effects.loudness.true_peak_dbtp, SHORT_FORM_PEAK_DBTP, "{name} peak ceiling");
+            assert!(preset.description.contains("−14 LUFS"), "{name} states its loudness target");
+            s.validate().unwrap_or_else(|e| panic!("{name} validates: {e}"));
+        }
+        // Audio-only delivery shapes.
+        for name in ["Waveform Audio 48 kHz 24-bit", "MP3 48 kHz 320 kbps"] {
+            let preset = find_builtin(name).unwrap_or_else(|| panic!("{name} exists"));
+            assert_eq!(preset.category, "Audio Only", "{name} category");
+            preset.settings.validate().unwrap_or_else(|e| panic!("{name} validates: {e}"));
+        }
+        // No duplicate preset names (the browser and name lookup assume uniqueness).
+        let mut names: Vec<String> = builtin_presets().iter().map(|p| preset_key(&p.name)).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), builtin_presets().len(), "preset names are unique");
+    }
 }

@@ -1,0 +1,8 @@
+asset:        ar.tsv
+title:        Arabic interface translation catalog (AI Studio surfaces, v1)
+author:       FilmCraft contributors
+source:       original work
+license:      MIT OR Apache-2.0
+license-file: LICENSE-MIT and LICENSE-APACHE
+added:        2026-12-09
+notes:        Original English-to-Arabic interface translations using clean-room video-editing vocabulary; partial catalog (AI Studio surfaces and top-level menus), the rest falls back to English.

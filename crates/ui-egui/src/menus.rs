@@ -57,6 +57,7 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     uic!("app.language.turkish", "Türkçe", ["Edit", "Language"], None),
     uic!("app.language.russian", "Русский", ["Edit", "Language"], None),
     uic!("app.language.ukrainian", "Українська", ["Edit", "Language"], None),
+    uic!("app.language.arabic", "العربية", ["Edit", "Language"], None),
     uic!("app.language.hindi", "हिन्दी", ["Edit", "Language"], None),
     uic!("app.language.japanese", "日本語", ["Edit", "Language"], None),
     uic!("app.language.chinese", "简体中文", ["Edit", "Language"], None),
@@ -214,7 +215,7 @@ pub const UI_COMMANDS: &[UiCommand] = &[
 ];
 
 /// The interface languages by their command ids, which scripts and saved shortcuts keep using.
-pub(crate) const LANGUAGE_IDS: [(&str, &str); 18] = [
+pub(crate) const LANGUAGE_IDS: [(&str, &str); 19] = [
     ("app.language.english", "en"),
     ("app.language.japanese", "ja"),
     ("app.language.spanish", "es"),
@@ -233,6 +234,7 @@ pub(crate) const LANGUAGE_IDS: [(&str, &str); 18] = [
     ("app.language.polish", "pl"),
     ("app.language.swedish", "sv"),
     ("app.language.turkish", "tr"),
+    ("app.language.arabic", "ar"),
 ];
 
 pub(crate) fn panel_menu_label(p: PanelKind) -> &'static str {

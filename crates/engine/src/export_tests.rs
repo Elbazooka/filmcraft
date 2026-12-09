@@ -1224,3 +1224,44 @@ fn cqp_multipass_spatial_aq_and_lookahead_flat_params_reach_export_settings() {
     assert_eq!(implied_cqp.bitrate_mode, filmcraft_export::BitrateMode::Cqp);
     assert_eq!(implied_cqp.qp, Some(28));
 }
+
+/// Spec §27/§32 pre-export check: music-guard critical errors block queueing
+/// unless explicitly acknowledged; heuristic flags and loudness are warnings,
+/// reported never silent.
+#[test]
+fn preflight_flags_music_and_gates_the_queue() {
+    use filmcraft_project::essential::{AudioType, EssentialSound};
+    use std::sync::Arc;
+
+    let mut s = demo();
+    // The demo's "Ambient_Score.wav" is a name heuristic: warning, not a block.
+    let r = s.execute("export.preflight", json!({"preset": "YouTube Shorts 1080×1920"})).unwrap();
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert!(r["checks"]["musicGuardViolations"].as_u64().unwrap() >= 1, "{r}");
+    assert!(r["warnings"].as_array().unwrap().iter().any(|w| w["kind"] == "musicGuardHeuristic"), "{r}");
+    assert_eq!(r["checks"]["loudness"]["normalizationEnabled"], json!(true), "{r}");
+    assert_eq!(r["checks"]["loudness"]["targetLufs"], json!(-14.0), "{r}");
+
+    // A preset without normalization warns about loudness.
+    let r = s.execute("export.preflight", json!({"preset": "High Quality 1080p HD"})).unwrap();
+    assert!(r["warnings"].as_array().unwrap().iter().any(|w| w["kind"] == "loudnessNotNormalized"), "{r}");
+
+    // Typing the clip Music makes it critical: queueing refuses until acknowledged.
+    let seq_id = s.state.active_sequence.unwrap();
+    {
+        let project = Arc::make_mut(&mut s.project);
+        let q = project.sequence_mut(seq_id).unwrap();
+        let clip = q.audio_tracks.iter_mut().flat_map(|t| t.items.iter_mut()).find(|it| it.name.contains("Score")).expect("demo music clip");
+        clip.essential = Some(EssentialSound::new(AudioType::Music));
+    }
+    let r = s.execute("export.preflight", json!({"preset": "YouTube 1080p Full HD"})).unwrap();
+    assert_eq!(r["ok"], json!(false), "{r}");
+    assert!(r["critical"].as_array().unwrap().iter().any(|c| c["kind"] == "musicGuard"), "{r}");
+    let dir = Scratch::new("preflight");
+    let refused = s.execute("export.queue.add", json!({"preset": "YouTube 1080p Full HD", "path": dir.path("out.mp4")}));
+    assert!(refused.is_err(), "critical preflight errors block queueing: {refused:?}");
+    assert!(refused.unwrap_err().to_string().contains("acknowledgeWarnings"));
+    let added = s.execute("export.queue.add", json!({"preset": "YouTube 1080p Full HD", "path": dir.path("out.mp4"), "acknowledgeWarnings": true})).unwrap();
+    assert_eq!(added["added"].as_array().unwrap().len(), 1, "{added}");
+    assert_eq!(added["preflight"][0]["ok"], json!(false), "the acknowledged report rides along: {added}");
+}

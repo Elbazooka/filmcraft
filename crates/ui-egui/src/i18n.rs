@@ -24,10 +24,11 @@ use craft::i18n::{Embedded, I18n, Lang};
 use craft::ui::fonts::I18nScripts;
 
 /// The languages the interface offers, in menu order: English, then by each language's own name
-/// (Latin, Cyrillic, Devanagari, then CJK names). The saved code (`general.interfaceLanguage`, `UiState::language`)
+/// (Latin, Cyrillic, Arabic, Devanagari, then CJK names). The saved code (`general.interfaceLanguage`, `UiState::language`)
 /// and the name shown in its own language; Edit ▸ Language and Settings ▸ Interface Language both
-/// list this table.
-pub const LANGUAGES: [(&str, &str); 18] = [
+/// list this table. Arabic's catalog is partial (AI Studio surfaces first, spec §30); strings it
+/// lacks show in English, and the layout is not yet mirrored right-to-left as a whole.
+pub const LANGUAGES: [(&str, &str); 19] = [
     ("en", "English"),
     ("id", "Bahasa Indonesia"),
     ("bs", "Bosanski"),
@@ -42,6 +43,7 @@ pub const LANGUAGES: [(&str, &str); 18] = [
     ("tr", "Türkçe"),
     ("ru", "Русский"),
     ("uk", "Українська"),
+    ("ar", "العربية"),
     ("hi", "हिन्दी"),
     ("ja", "日本語"),
     ("zh-cn", "简体中文"),
@@ -50,7 +52,8 @@ pub const LANGUAGES: [(&str, &str); 18] = [
 
 /// The available catalogs, as the app's column of craft-i18n's embedded catalogs. Explicit
 /// Hindi selection is supported before it has a catalog, so system locale matching skips it.
-pub static EMBEDDED: [(&str, &str, &str); 16] = [
+pub static EMBEDDED: [(&str, &str, &str); 17] = [
+    ("ar", "", include_str!("i18n/ar.tsv")),
     ("bs", "", include_str!("i18n/bs.tsv")),
     ("cs", "", include_str!("i18n/cs.tsv")),
     ("de", "", include_str!("i18n/de.tsv")),
@@ -93,6 +96,13 @@ thread_local! {
 /// The language the interface is drawn in.
 pub fn lang() -> Lang {
     LANG.with(std::cell::Cell::get)
+}
+
+/// Whether the interface language reads right-to-left (Arabic). Panels that can mirror
+/// cheaply (the AI Studio panel) right-align their text when this is true; the interface
+/// as a whole is not yet mirrored (see `docs/arabic-ui-render.md`).
+pub fn is_rtl() -> bool {
+    code(lang()) == "ar"
 }
 
 /// Sets the language for drawing. Setting the language already shown changes nothing; a change
@@ -314,6 +324,7 @@ fn refusal(code: &str) -> &'static str {
         "zh-cn" => tl!("no Chinese font is installed on this system; the interface stays in English"),
         "ko" => tl!("no Korean font is installed on this system; the interface stays in English"),
         "hi" => tl!("no Hindi font is installed on this system; the interface stays in English"),
+        "ar" => tl!("no Arabic font is installed on this system; the interface stays in English"),
         _ => tl!("the installed fonts cannot draw this language; the interface stays in English"),
     }
 }

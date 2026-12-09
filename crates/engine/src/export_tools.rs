@@ -678,6 +678,178 @@ pub fn export_media(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// pre-export checks (spec §27 render engine + §32 rule: critical errors are shown
+// before export, never silently exported past)
+// ---------------------------------------------------------------------------------------------
+
+/// The pre-export report for one sequence under `settings`: no-music guard
+/// violations (critical), missing/offline media the sequence uses, uncertain
+/// caption words, and loudness (the preset's normalization target, plus measured
+/// source loudness of the sequence's audio clips when `measure` is set — decoding
+/// is bounded and failures are reported, not hidden). Read-only.
+pub(crate) fn preflight_report(s: &mut Session, seq: ItemId, settings: &ExportSettings, measure: bool) -> Value {
+    let q = s.project.sequence(seq).cloned();
+    let name = s.project.item(seq).map(|i| i.name.clone()).unwrap_or_default();
+    let mut critical: Vec<Value> = Vec::new();
+    let mut warnings: Vec<Value> = Vec::new();
+
+    // No music ever (§32). A clip explicitly typed Music is a critical error that
+    // blocks export; a name/track heuristic alone is a loud warning (a file called
+    // "Ambient_Score.wav" may be ambience — the user decides, never silently).
+    let violations = crate::proposal_backbone::music_violations_in(s, seq);
+    for v in &violations {
+        if v.basis.contains(&"essentialType") {
+            critical.push(json!({"kind": "musicGuard", "message": "No-music rule (§32): this clip is typed Music; SFX/ambience only.", "violation": v.json()}));
+        } else {
+            warnings.push(json!({"kind": "musicGuardHeuristic", "message": "No-music rule (§32): this clip's name/track looks like music (heuristic, not audio classification). Rename/retype it if it is ambience, or remove it.", "violation": v.json()}));
+        }
+    }
+
+    // Missing/offline media actually used by this sequence.
+    let mut used: Vec<u64> = Vec::new();
+    if let Some(q) = &q {
+        for track in q.video_tracks.iter().chain(&q.audio_tracks) {
+            for clip in &track.items {
+                if !used.contains(&clip.item.0) {
+                    used.push(clip.item.0);
+                }
+            }
+        }
+    }
+    let mut missing: Vec<Value> = Vec::new();
+    if let Ok(Value::Array(list)) = s.execute("media.status", json!({})) {
+        for entry in list {
+            let (Some(id), Some(status)) = (entry["item"].as_u64(), entry["status"].as_str()) else { continue };
+            if used.contains(&id) && matches!(status, "missing" | "offline" | "unreadable") {
+                missing.push(json!({"item": id, "name": entry["name"], "status": status}));
+            }
+        }
+    }
+    if !missing.is_empty() {
+        warnings.push(json!({
+            "kind": "missingMedia",
+            "message": format!("{} media item(s) used by this sequence are missing/offline; the export draws the offline slate for them. Relink before exporting.", missing.len()),
+            "items": missing,
+        }));
+    }
+
+    // Uncertain caption words (§6/§29): flagged for review, never guessed.
+    let (mut uncertain_words, mut uncertain_captions) = (0usize, 0usize);
+    if let Some(q) = &q {
+        for track in &q.caption_tracks {
+            for caption in &track.captions {
+                let bad = caption.words.iter().filter(|w| w.is_uncertain()).count();
+                if bad > 0 {
+                    uncertain_words += bad;
+                    uncertain_captions += 1;
+                }
+            }
+        }
+    }
+    if uncertain_words > 0 {
+        warnings.push(json!({
+            "kind": "uncertainCaptions",
+            "message": format!("{uncertain_words} uncertain caption word(s) in {uncertain_captions} caption(s) are flagged for review (recogniser confidence below the review threshold)."),
+            "uncertainWords": uncertain_words,
+            "uncertainCaptions": uncertain_captions,
+        }));
+    }
+
+    // Loudness: what the export will do, and (on request) what the source measures.
+    let loud = &settings.effects.loudness;
+    if !loud.enabled {
+        warnings.push(json!({
+            "kind": "loudnessNotNormalized",
+            "message": "Loudness normalization is off for these settings; platforms play speech at about −14 LUFS and will turn a louder export down. The social/YouTube presets normalize to −14 LUFS.",
+        }));
+    } else if (loud.target_lufs - (-14.0)).abs() > 1.0 {
+        warnings.push(json!({
+            "kind": "loudnessTarget",
+            "message": format!("Loudness target is {:.1} LUFS, not the −14 LUFS platforms play at.", loud.target_lufs),
+            "targetLufs": loud.target_lufs,
+        }));
+    }
+    let mut measured: Vec<Value> = Vec::new();
+    let mut measure_note =
+        "not measured (pass measureLoudness: true; source audio of the sequence's clips is decoded and measured, clip gain/effects excluded)".to_string();
+    if measure {
+        measure_note = "measured from source audio per clip (clip gain/effects excluded); not the rendered mix".into();
+        if let Some(q) = &q {
+            let mut total_seconds = 0.0f64;
+            for track in &q.audio_tracks {
+                for clip in &track.items {
+                    if measured.len() >= 50 || total_seconds > 1800.0 {
+                        measure_note = "measured the first clips only (bounded at 50 clips / 30 minutes of source audio)".into();
+                        break;
+                    }
+                    total_seconds += clip.duration.0 as f64 / filmcraft_time::TICKS_PER_SECOND as f64;
+                    match crate::audio_intel::measure_clip(s, "export.preflight", clip) {
+                        Ok(r) => measured.push(json!({
+                            "clip": clip.id.0,
+                            "name": clip.name,
+                            "integratedLufs": if r.integrated_lufs.is_finite() { json!((r.integrated_lufs * 100.0).round() / 100.0) } else { Value::Null },
+                            "truePeakDbtp": if r.true_peak_dbtp.is_finite() { json!((r.true_peak_dbtp * 100.0).round() / 100.0) } else { Value::Null },
+                            "clippingSamples": r.clipping_samples,
+                        })),
+                        Err(e) => measured.push(json!({"clip": clip.id.0, "name": clip.name, "error": e.to_string()})),
+                    }
+                }
+            }
+        }
+    }
+
+    json!({
+        "sequence": seq.0,
+        "sequenceName": name,
+        "ok": critical.is_empty(),
+        "critical": critical,
+        "warnings": warnings,
+        "checks": {
+            "musicGuardViolations": violations.len(),
+            "missingMedia": missing.len(),
+            "uncertainCaptionWords": uncertain_words,
+            "loudness": {
+                "normalizationEnabled": loud.enabled,
+                "targetLufs": loud.target_lufs,
+                "truePeakDbtp": loud.true_peak_dbtp,
+                "measuredClips": measured,
+                "note": measure_note,
+            },
+        },
+        "note": "Critical errors block export.queue.add / export.quick unless acknowledgeWarnings: true is passed explicitly (§32). Warnings never block; they are reported here and in the queue result. Music detection is by type/track/name heuristics, not audio classification.",
+    })
+}
+
+/// Refuse to queue/start an export whose sequence has critical preflight errors,
+/// unless the caller explicitly acknowledged them. Returns the report either way.
+fn preflight_gate(s: &mut Session, seq: ItemId, settings: &ExportSettings, acknowledged: bool, cmd: &str) -> Result<Value> {
+    let report = preflight_report(s, seq, settings, false);
+    if report["ok"] != json!(true) && !acknowledged {
+        let first = report["critical"][0]["message"].as_str().unwrap_or("critical pre-export error");
+        return Err(bad(
+            cmd,
+            format!(
+                "pre-export check found {} critical error(s) in «{}»: {first} Run export.preflight for the full report, fix it, or pass acknowledgeWarnings: true to export anyway.",
+                report["critical"].as_array().map_or(0, |a| a.len()),
+                report["sequenceName"].as_str().unwrap_or_default(),
+            ),
+        ));
+    }
+    Ok(report)
+}
+
+fn preflight_cmd(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "export.preflight";
+    let seq = sequence_param(s, p, cmd)?;
+    let (preset, settings) = settings_from_params(s, p, cmd)?;
+    let mut report = preflight_report(s, seq, &settings, bool_p(p, "measureLoudness").unwrap_or(false));
+    if let Some(pr) = preset {
+        report["preset"] = json!(pr.name);
+    }
+    Ok(report)
+}
+
+// ---------------------------------------------------------------------------------------------
 // queue
 // ---------------------------------------------------------------------------------------------
 
@@ -855,6 +1027,13 @@ fn queue_add(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(cmd, format!("{} is not a sequence", q.0)));
         }
     }
+    // §32: critical pre-export errors (the no-music guard) block queueing unless
+    // explicitly acknowledged; warnings ride along in the result, never silent.
+    let acknowledged = bool_p(p, "acknowledgeWarnings").unwrap_or(false);
+    let mut preflight: Vec<Value> = Vec::new();
+    for &seq in &seqs {
+        preflight.push(preflight_gate(s, seq, &settings, acknowledged, cmd)?);
+    }
     let ranges: Vec<Option<&Value>> = match p.get("ranges").and_then(Value::as_array) {
         Some(a) if !a.is_empty() => a.iter().map(Some).collect(),
         _ => vec![p.get("range")],
@@ -904,7 +1083,7 @@ fn queue_add(s: &mut Session, p: &Value) -> Result<Value> {
         s.export_queue.running = true;
         pump_queue(s, bool_p(p, "wait").unwrap_or(false));
     }
-    Ok(json!({"added": ids, "items": queue_list_json(s), "warnings": warnings}))
+    Ok(json!({"added": ids, "items": queue_list_json(s), "warnings": warnings, "preflight": preflight}))
 }
 
 fn queue_list_json(s: &Session) -> Value {
@@ -1039,13 +1218,14 @@ fn quick(s: &mut Session, p: &Value) -> Result<Value> {
     let (range, warnings) = range_with_warnings(s, &project, seq, q.get("range"), &q, cmd)?;
     settings.range = range;
     settings.path = output_path(s, &q, seq, &settings, None);
+    let preflight = preflight_gate(s, seq, &settings, bool_p(p, "acknowledgeWarnings").unwrap_or(false), cmd)?;
     let wait = bool_p(p, "wait").unwrap_or(false);
     let path = settings.path.clone();
     let files = sequence_files(&project, seq, &settings);
     let id = spawn_export(s, project, seq, settings, format!("Quick Export {}", file_name(&path)), crate::JobKind::QuickExport, wait)?;
     let used = preset.map(|x| x.name).unwrap_or(name);
     s.export_queue.quick_preset = Some(used.clone());
-    let mut out = json!({"job": id, "preset": used, "warnings": warnings});
+    let mut out = json!({"job": id, "preset": used, "warnings": warnings, "preflight": preflight});
     output_json(&mut out, &path, files);
     Ok(out)
 }
@@ -1286,9 +1466,17 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
         spec("export.formats", "List Export Formats", "{}", always, formats, false),
         spec("export.resolve", "Resolve Export Settings", "{…settings params, \"path\":str?}", has_seq, resolve, false),
         spec(
+            "export.preflight",
+            "Pre-Export Check",
+            r#"{"preset":str?,"sequence":id?,"measureLoudness":bool=false, …settings params} (read-only §32 checks: no-music guard critical, missing media, uncertain captions, loudness target/measured)"#,
+            has_seq,
+            preflight_cmd,
+            false,
+        ),
+        spec(
             "export.queue.add",
             "Send to Export Queue",
-            r#"{…settings params,"path":str|dir?,"sequences":[id]?,"ranges":[range]?,"start":bool?,"wait":bool?}"#,
+            r#"{…settings params,"path":str|dir?,"sequences":[id]?,"ranges":[range]?,"start":bool?,"wait":bool?,"acknowledgeWarnings":bool=false}"#,
             has_seq,
             queue_add,
             true,
@@ -1301,7 +1489,14 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
         spec("export.queue.remove", "Remove Queued Export", r#"{"id":id}"#, always, queue_remove, true),
         spec("export.queue.move", "Reorder Queued Export", r#"{"id":id,"to":index?,"by":int?}"#, always, queue_move, true),
         spec("export.queue.clear", "Clear Finished Exports", r#"{"all":bool=false}"#, always, queue_clear, true),
-        spec("export.quick", "Quick Export", r#"{"preset":str?,"path":str?,"wait":bool?, …settings params}"#, has_seq, quick, true),
+        spec(
+            "export.quick",
+            "Quick Export",
+            r#"{"preset":str?,"path":str?,"wait":bool?,"acknowledgeWarnings":bool=false, …settings params}"#,
+            has_seq,
+            quick,
+            true,
+        ),
     ]
 }
 

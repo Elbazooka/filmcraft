@@ -67,7 +67,7 @@ fn audio_targets(s: &Session, p: &Value, cmd: &str) -> Result<Vec<(ClipId, bool,
 }
 
 /// Decode and measure one clip's source audio. Refusals name the clip and the reason.
-fn measure_clip(s: &Session, cmd: &str, it: &TrackItem) -> Result<AudioReport> {
+pub(crate) fn measure_clip(s: &Session, cmd: &str, it: &TrackItem) -> Result<AudioReport> {
     let Some((root, media, _)) = s.project.resolve_media(it.item) else {
         let what = match s.project.item(it.item).map(|i| &i.kind) {
             Some(ItemKind::Sequence(_)) => "a nested sequence",

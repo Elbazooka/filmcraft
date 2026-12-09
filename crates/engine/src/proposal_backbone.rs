@@ -75,7 +75,7 @@ pub(crate) fn commands() -> Vec<CommandSpec> {
         spec(
             "ai.preferences.set",
             "Set AI Studio Preferences",
-            r#"{"mode":"assisted|auto"?,"thresholds":{"silenceCut":0..0.97|null,"director":0..0.97|null,"shorts":0..0.97|null,"pacingFix":0..0.97|null,"sfx":0..0.97|null,"duplicateSpeech":0..0.97|null,"fillerReview":0..0.97|null,"speechDeletion":0..0.97|null}?,"preferences":{"captionStyle":str,"sfxIntensity":"subtle|standard|intense","silenceThresholdDb":-90..-5,"silenceMinSeconds":0.05..60,"silenceKeepSeconds":0..10,"kineticPreset":str,"directorToggles":{kind:bool}}?}"#,
+            r#"{"mode":"assisted|auto"?,"thresholds":{"silenceCut":0..0.97|null,"director":0..0.97|null,"shorts":0..0.97|null,"pacingFix":0..0.97|null,"sfx":0..0.97|null,"duplicateSpeech":0..0.97|null,"fillerReview":0..0.97|null,"speechDeletion":0..0.97|null}?,"preferences":{"interfaceLanguage":"system|en|ar","captionStyle":str,"sfxIntensity":"subtle|standard|intense","silenceThresholdDb":-90..-5,"silenceMinSeconds":0.05..60,"silenceKeepSeconds":0..10,"kineticPreset":str,"directorToggles":{kind:bool}}?}"#,
             always,
             preferences_set_cmd,
             true,
@@ -173,7 +173,7 @@ pub(crate) struct MusicViolation {
     start: Tick,
     end: Tick,
     severity: &'static str,
-    basis: Vec<&'static str>,
+    pub(crate) basis: Vec<&'static str>,
     evidence: String,
 }
 
@@ -209,7 +209,16 @@ pub(crate) fn looks_like_music_name(name: &str) -> bool {
 /// Every audio clip in the active sequence that the no-music guard flags.
 /// Heuristics only: Essential Sound type, track name, clip name, item name.
 pub(crate) fn music_violations(s: &Session) -> Vec<MusicViolation> {
-    let Some(q) = s.active_sequence() else { return Vec::new() };
+    match s.state.active_sequence {
+        Some(id) => music_violations_in(s, id),
+        None => Vec::new(),
+    }
+}
+
+/// Every audio clip in sequence `seq` that the no-music guard flags (export
+/// preflight checks sequences that are not the active one, spec §27/§32).
+pub(crate) fn music_violations_in(s: &Session, seq: filmcraft_project::ItemId) -> Vec<MusicViolation> {
+    let Some(q) = s.project.sequence(seq) else { return Vec::new() };
     let mut out = Vec::new();
     for track in &q.audio_tracks {
         for clip in &track.items {
@@ -1173,6 +1182,13 @@ fn preferences_set_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         let prefs = prefs.as_object().ok_or_else(|| bad(cmd, "`preferences` must be an object"))?;
         for (key, value) in prefs {
             match key.as_str() {
+                "interfaceLanguage" => {
+                    let v = value.as_str().ok_or_else(|| bad(cmd, "`interfaceLanguage` must be system, en or ar"))?;
+                    if !matches!(v, "system" | "en" | "ar") {
+                        return Err(bad(cmd, "`interfaceLanguage` must be system, en or ar"));
+                    }
+                    next.preferences.interface_language = v.to_string();
+                }
                 "captionStyle" => {
                     next.preferences.caption_style = value.as_str().ok_or_else(|| bad(cmd, "`captionStyle` must be text"))?.to_string();
                 }

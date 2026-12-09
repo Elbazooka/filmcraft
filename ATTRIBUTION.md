@@ -24,6 +24,7 @@ iconography, images or other Adobe assets; open licences only; every asset attri
 | `crates/ui-egui/src/i18n/bs.tsv` | FilmCraft contributors | Original work: AI-assisted clean-room Bosnian interface translations, not yet native-reviewed | MIT OR Apache-2.0 |
 | `crates/ui-egui/src/i18n/ru.tsv` | FilmCraft contributors | Original work: clean-room Russian interface translation (full catalog) | MIT OR Apache-2.0 |
 | `crates/ui-egui/src/i18n/uk.tsv` | FilmCraft contributors | Original work: clean-room Ukrainian interface translations | MIT OR Apache-2.0 |
+| `crates/ui-egui/src/i18n/ar.tsv` | FilmCraft contributors | Original work: clean-room Arabic interface translations (AI Studio surfaces, partial catalog) | MIT OR Apache-2.0 |
 | `crates/engine/data/ne_50m_admin_0_countries_simplified.geojson` | Natural Earth contributors | Natural Earth v5.1.2 Admin 0 countries (1:50m), https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2 — properties stripped, coordinates simplified/rounded as recorded in the sidecar | Public domain (Natural Earth terms) |
 | `assets/fonts/Inter-Regular.ttf` | The Inter Project Authors | https://github.com/rsms/inter | OFL-1.1 (`assets/fonts/OFL-Inter.txt`) |
 | `assets/fonts/Inter-Medium.ttf` | The Inter Project Authors | https://github.com/rsms/inter | OFL-1.1 (`assets/fonts/OFL-Inter.txt`) |

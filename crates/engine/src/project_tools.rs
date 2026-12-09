@@ -276,6 +276,7 @@ pub(crate) fn apply_layout(v: &mut Vec<CommandSpec>) {
                 "sfx.propose",
                 "formats.propose",
                 "variants.propose",
+                "export.preflight",
                 "sequence.simplify",
             ],
         ),
