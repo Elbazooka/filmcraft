@@ -9,6 +9,7 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable))]
 
+pub mod ai_studio;
 pub mod caption;
 pub mod effect;
 pub mod essential;
@@ -37,8 +38,8 @@ use filmcraft_time::{FrameRate, TICKS_PER_SECOND, Tick, TimeRange};
 use serde::{Deserialize, Serialize};
 
 pub use caption::{
-    Caption, CaptionAlign, CaptionAnchor, CaptionFormat, CaptionSafeZone, CaptionStyle, CaptionTrack, CaptionWord, KineticMode, KineticPreset,
-    KineticStyle, UNCERTAIN_WORD_CONFIDENCE, kinetic_preset, kinetic_presets, plain_text,
+    Caption, CaptionAlign, CaptionAnchor, CaptionFormat, CaptionSafeZone, CaptionStyle, CaptionTrack, CaptionWord, KineticMode, KineticPreset, KineticStyle,
+    UNCERTAIN_WORD_CONFIDENCE, kinetic_preset, kinetic_presets, plain_text,
 };
 pub use effect::{EffectDef, EffectInstance, EffectKind, ParamDef, ParamKind, effect_defs, find_effect, interchange_name, search_aliases};
 pub use essential::{AudioType, EssentialSound};
@@ -71,6 +72,7 @@ mod source;
 mod track;
 mod view;
 
+pub use ai_studio::{AiMode, AiPreferences, AiStudioSettings, AutoDecision, AutoThresholds, DIRECTOR_TYPES, OPERATION_KINDS, operation_is_speech_deletion};
 pub use item::{AudioChannelMap, Bin, BinEntry, FREEFORM_STACK, Interpretation, ItemKind, MediaClip, MediaIdentity, MediaRef, ProjectItem};
 pub use label::Label;
 pub(crate) use sequence::bounded_time_range;

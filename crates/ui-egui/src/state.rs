@@ -429,6 +429,9 @@ impl Default for LumetriView {
 pub struct UiState {
     #[serde(skip)]
     pub markers_panel: crate::panels::markers_panel::State,
+    /// AI Studio inbox/inspector cache and preference draft (session state).
+    #[serde(skip)]
+    pub ai_studio: crate::panels::ai_studio::State,
     /// The Marker Properties dialog's glue, held while it is open.
     #[serde(skip)]
     pub marker_properties: Option<crate::panels::marker_properties::Held>,
@@ -731,6 +734,7 @@ impl Default for UiState {
         Self {
             marker_properties: None,
             markers_panel: Default::default(),
+            ai_studio: Default::default(),
             language: "en".to_owned(),
             // Kept for the readers listed at these fields; remove when they migrate
             add_tracks: AddTracksDraft::default(),

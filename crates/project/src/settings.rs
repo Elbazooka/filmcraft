@@ -1,3 +1,4 @@
+use super::ai_studio::AiStudioSettings;
 use super::{Deserialize, Serialize, TICKS_PER_SECOND, Tick};
 
 /// Project-level settings.
@@ -26,6 +27,10 @@ pub struct ProjectSettings {
     /// Project Settings ▸ Scratch Disks. Schema v11.
     #[serde(default)]
     pub scratch: ScratchDisks,
+    /// AI Studio mode, auto-accept thresholds and last-used dialog preferences
+    /// (spec §25/§26). Stored with the project; older files default to Assisted mode.
+    #[serde(default, rename = "aiStudio", alias = "ai_studio", skip_serializing_if = "AiStudioSettings::is_default")]
+    pub ai_studio: AiStudioSettings,
 }
 
 fn title_safe_default() -> (f64, f64) {
@@ -95,6 +100,7 @@ impl Default for ProjectSettings {
             action_safe: action_safe_default(),
             capture_format: capture_format_default(),
             scratch: ScratchDisks::default(),
+            ai_studio: AiStudioSettings::default(),
         }
     }
 }

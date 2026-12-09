@@ -11,6 +11,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable))]
 
 pub mod aaf_omf;
+pub mod audio_intel;
 pub mod autosave;
 pub mod captions;
 pub mod clip_ops;
@@ -18,10 +19,6 @@ pub mod color;
 pub mod commands;
 pub mod demo;
 pub mod director;
-pub mod audio_intel;
-pub mod pacing;
-pub mod sfx;
-pub mod shorts;
 pub mod doc_path;
 pub mod essential_sound;
 pub mod export_tools;
@@ -42,11 +39,12 @@ mod media_queue;
 pub mod media_watch;
 pub mod mixer;
 pub mod motion_auto;
-pub mod parallax;
 pub mod multicam;
 pub mod narration;
+pub mod pacing;
 mod palette;
 pub mod panels;
+pub mod parallax;
 pub mod paste_media;
 pub mod perf;
 pub mod presets;
@@ -56,6 +54,7 @@ mod project_import;
 pub mod project_manager;
 pub mod project_panel;
 pub mod project_tools;
+pub mod proposal_backbone;
 pub mod proxies;
 pub mod raw_settings;
 pub mod relink;
@@ -66,8 +65,10 @@ pub mod script_commands;
 pub mod sequence_extras;
 pub mod sequence_tools;
 pub mod settings;
+pub mod sfx;
 pub mod shortcut_presets;
 pub mod shortcuts;
+pub mod shorts;
 pub mod silence;
 pub mod slip;
 pub mod smart_reframe;
@@ -617,6 +618,9 @@ pub struct Session {
     /// Face-detector factory for `clip.smartReframe` (None = the YuNet model from the model
     /// store, feature `face-tracking`). Hosts and tests install one here.
     pub face_detector: Option<smart_reframe::DetectorFactory>,
+    /// Proposal ids the user rejected in the AI Studio inbox this session
+    /// (§26). Session-only state, never stored in the project file.
+    pub ai_rejected_proposals: std::collections::HashSet<String>,
     /// The Events panel log: failed commands, job results, auto-save errors, messages.
     pub log: panels::EventLog,
     /// Media Browser navigation (directory, back / forward history, selected files).
@@ -760,6 +764,7 @@ impl Session {
             stepped: Vec::new(),
             transcriber: None,
             face_detector: None,
+            ai_rejected_proposals: Default::default(),
             log: Default::default(),
             browser: Default::default(),
             exec_depth: 0,

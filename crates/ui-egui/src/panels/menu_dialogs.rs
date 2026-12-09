@@ -195,10 +195,14 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             json!({"sequence":s.state.active_sequence.and_then(|q| s.project.item(q)).map(|i| i.name.clone()).unwrap_or_default()}),
         ),
         "clip.sceneEditDetection" => (json!({"applyCuts":true,"createSubclips":false,"generateMarkers":false,"sensitivity":50.0}), Value::Null),
-        "clip.removeSilence" => (
-            json!({"thresholdMode":"fixed","thresholdDb":-45.0,"minSilenceSeconds":0.7,"keepSeconds":0.15,"removeLeading":true,"removeTrailing":true,"ripple":true,"preview":true}),
-            Value::Null,
-        ),
+        "clip.removeSilence" => {
+            // Last-used values from project memory (§25) are the defaults.
+            let prefs = &s.project.settings.ai_studio.preferences;
+            (
+                json!({"thresholdMode":"fixed","thresholdDb":prefs.silence_threshold_db,"minSilenceSeconds":prefs.silence_min_seconds,"keepSeconds":prefs.silence_keep_seconds,"removeLeading":true,"removeTrailing":true,"ripple":true,"preview":true}),
+                Value::Null,
+            )
+        }
         "clip.smartReframe" => (json!({"aspect":"9:16","subject":"auto","trackId":0,"motion":"calm","downloadModel":true,"preview":true}), Value::Null),
         "clip.cameraDrift" => (json!({"preset":"auto","zoomPercent":8.0,"panPercent":60.0,"preview":true}), Value::Null),
         "clip.punchIn" => {
@@ -223,7 +227,10 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             let info = s.execute("captions.kinetic", json!({"dryRun": true})).unwrap_or_else(|_| json!({}));
             let mode = info["currentMode"].as_str().unwrap_or("highlight");
             let mode = if mode == "off" { "highlight" } else { mode };
-            (json!({"preset":"custom","mode":mode,"accent":"#ffd166","size":54.0,"safeZone":"none","pill":true,"flagUncertain":true,"preview":true}), info)
+            (
+                json!({"preset":s.project.settings.ai_studio.preferences.kinetic_preset,"mode":mode,"accent":"#ffd166","size":54.0,"safeZone":"none","pill":true,"flagUncertain":true,"preview":true}),
+                info,
+            )
         }
         "graphics.infographic" => {
             // Example data only, marked as such in the dialog note: the graphic shows
@@ -263,7 +270,8 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
         "director.propose" => {
             // Proposals are computed up front so each gets its own Accept checkbox
             // (never pre-checked: assisted mode, spec §26).
-            let info = s.execute("director.propose", json!({"dryRun": true})).unwrap_or_else(|_| json!({"proposals": []}));
+            let types = s.project.settings.ai_studio.preferences.enabled_director_types();
+            let info = s.execute("director.propose", json!({"dryRun": true, "types": types})).unwrap_or_else(|_| json!({"proposals": []}));
             let mut values = json!({"preview": true});
             for i in 0..info["proposals"].as_array().map_or(0, |c| c.len().min(20)) {
                 values[format!("accept.{i}")] = json!(false);
@@ -299,8 +307,9 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             // (never pre-checked: assisted mode, spec §26). Accept keys encode
             // kind@start-ms so intensity/toggle changes at submit still match the
             // ticked sound at that moment.
-            let info = s.execute("sfx.propose", json!({"dryRun": true, "intensity": "standard"})).unwrap_or_else(|_| json!({"proposals": []}));
-            let mut values = json!({"preview": true, "intensity": "standard", "beds": true, "transitions": true, "emphasis": true, "echo": true});
+            let intensity = s.project.settings.ai_studio.preferences.sfx_intensity.clone();
+            let info = s.execute("sfx.propose", json!({"dryRun": true, "intensity": intensity})).unwrap_or_else(|_| json!({"proposals": []}));
+            let mut values = json!({"preview": true, "intensity": intensity, "beds": true, "transitions": true, "emphasis": true, "echo": true});
             for p in info["proposals"].as_array().map(|a| a.iter().take(20)).into_iter().flatten() {
                 let key = format!("accept.{}@{}", p["kind"].as_str().unwrap_or_default(), (p["start"].as_f64().unwrap_or(0.0) * 1000.0).round() as i64);
                 values[key] = json!(false);
@@ -1187,6 +1196,11 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
                 m.insert("wait".into(), json!(true));
             }
         }
+        let learned = json!({
+            "silenceThresholdDb": p["thresholdDb"],
+            "silenceMinSeconds": p["minSilenceSeconds"],
+            "silenceKeepSeconds": p["keepSeconds"],
+        });
         let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
         if preview {
             let n = result["removed"].as_u64().unwrap_or(0);
@@ -1205,6 +1219,8 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
                 more
             )));
         }
+        // Learn the explicit values as this project's defaults (§25).
+        let _ = app.session.execute("ai.preferences.set", json!({"preferences": learned}));
         app.ui.status = tl!("Remove Silence: analysing in the background (see Progress)").into();
         return Ok(None);
     }
@@ -1364,7 +1380,8 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
         // confidence. Applying sends only the ticked proposals as explicit confirms;
         // the engine folds them into one grouped undo step.
         let preview = p["preview"].as_bool().unwrap_or(false);
-        let found = app.session.execute(command, json!({"dryRun": true})).map_err(|e| e.to_string())?;
+        let types = app.session.project.settings.ai_studio.preferences.enabled_director_types();
+        let found = app.session.execute(command, json!({"dryRun": true, "types": types})).map_err(|e| e.to_string())?;
         let props = found["proposals"].as_array().cloned().unwrap_or_default();
         if props.is_empty() {
             return Ok(Some(tl!("No director proposals found.").into()));
@@ -1400,7 +1417,8 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
         if confirm.is_empty() {
             return Ok(Some(tl!("No proposal accepted; nothing applied.").into()));
         }
-        let result = app.session.execute(command, json!({"confirm": confirm})).map_err(|e| e.to_string())?;
+        let types = app.session.project.settings.ai_studio.preferences.enabled_director_types();
+        let result = app.session.execute(command, json!({"types": types, "confirm": confirm})).map_err(|e| e.to_string())?;
         app.ui.status = format!("Applied {} director proposal(s) (one undo step).", result["applied"].as_u64().unwrap_or(0));
         return Ok(None);
     }
@@ -1506,11 +1524,7 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
             .unwrap_or_default();
         let confirm: Vec<Value> = props
             .iter()
-            .filter(|pr| {
-                ticked.iter().any(|(kind, at)| {
-                    pr["kind"].as_str() == Some(kind.as_str()) && (pr["start"].as_f64().unwrap_or(-9.0) - at).abs() < 0.6
-                })
-            })
+            .filter(|pr| ticked.iter().any(|(kind, at)| pr["kind"].as_str() == Some(kind.as_str()) && (pr["start"].as_f64().unwrap_or(-9.0) - at).abs() < 0.6))
             .map(|pr| json!({"id": pr["id"]}))
             .collect();
         if confirm.is_empty() {
@@ -1521,7 +1535,15 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
             m.remove("dryRun");
             m.insert("confirm".into(), json!(confirm));
         }
-        let result = app.session.execute(command, apply).map_err(|e| e.to_string())?;
+        let intensity = apply["intensity"].clone();
+        let result = app
+            .session
+            .edit_group("Apply SFX Proposals", |s| {
+                let result = s.execute(command, apply)?;
+                s.execute("ai.preferences.set", json!({"preferences": {"sfxIntensity": intensity}}))?;
+                Ok(result)
+            })
+            .map_err(|e| e.to_string())?;
         app.ui.status = format!("Applied {} SFX proposal(s) (one undo step).", result["applied"].as_u64().unwrap_or(0));
         return Ok(None);
     }
@@ -1729,6 +1751,7 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
         // Preview first (§26): report timing coverage without changing the style;
         // unchecking Preview applies the preset/custom style (one undo step).
         let preview = p["preview"].as_bool().unwrap_or(false);
+        let chosen_preset = p["preset"].as_str().unwrap_or("custom").to_string();
         if let Some(m) = p.as_object_mut() {
             m.remove("preview");
             if m.get("preset").and_then(Value::as_str) == Some("custom") {
@@ -1743,7 +1766,17 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
                 m.insert("dryRun".into(), json!(true));
             }
         }
-        let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
+        let result = if preview {
+            app.session.execute(command, p).map_err(|e| e.to_string())?
+        } else {
+            app.session
+                .edit_group("Apply Kinetic Captions", |s| {
+                    let result = s.execute(command, p)?;
+                    s.execute("ai.preferences.set", json!({"preferences": {"kineticPreset": chosen_preset, "captionStyle": chosen_preset}}))?;
+                    Ok(result)
+                })
+                .map_err(|e| e.to_string())?
+        };
         if preview {
             if result["canApply"] != true {
                 return Ok(Some(result["reason"].as_str().unwrap_or("Cannot apply kinetic captions.").to_string()));
