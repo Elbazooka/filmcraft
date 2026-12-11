@@ -41,6 +41,8 @@ pub(crate) fn meta(command: &str) -> Option<(&'static str, &'static str, &'stati
         "shorts.propose" => (tl!("Shorts Generator"), "shorts", tl!("Generate Accepted")),
         "pacing.analyze" => (tl!("Pacing & Retention"), "pacing", tl!("Apply Accepted Fixes")),
         "audio.voiceChain" => (tl!("Voice Chain (Audio Intelligence)"), "voiceChain", tl!("Apply Voice Chain")),
+        "audio.duckUnderNarration" => (tl!("Duck Under Narration"), "duck", tl!("Apply Ducking")),
+        "audio.matchConsistency" => (tl!("Match Loudness Consistency"), "matchLoudness", tl!("Apply Matching")),
         "sfx.propose" => (tl!("SFX Intelligence"), "sfx", tl!("Apply Accepted")),
         "formats.propose" => (tl!("Multi-Format Repurposing"), "formats", tl!("Generate Accepted")),
         "variants.propose" => (tl!("Alternative Edits"), "variants", tl!("Generate Accepted")),
@@ -87,6 +89,8 @@ fn dialog_command(id: &str) -> Option<&'static str> {
         "shorts.propose" => "shorts.propose",
         "pacing.analyze" => "pacing.analyze",
         "audio.voiceChain" => "audio.voiceChain",
+        "audio.duckUnderNarration" => "audio.duckUnderNarration",
+        "audio.matchConsistency" => "audio.matchConsistency",
         "sfx.propose" => "sfx.propose",
         "formats.propose" => "formats.propose",
         "variants.propose" => "variants.propose",
@@ -315,6 +319,16 @@ fn defaults(app: &mut FilmcraftApp, cmd: &str, bin: Option<Option<u64>>) -> Resu
             // every setting with its reason before anything is applied (spec §10/§26).
             let info = s.execute("audio.voiceChain", json!({"dryRun": true})).unwrap_or_else(|_| json!({"clips": []}));
             (json!({"preset": "narration", "targetLufs": -14.0, "preview": true}), info)
+        }
+        "audio.duckUnderNarration" => {
+            // Preview first (spec §26): the dry run measures narration activity
+            // and reports the keyframes it would write, changing nothing.
+            let info = s.execute("audio.duckUnderNarration", json!({"dryRun": true})).unwrap_or_else(|_| json!({"clips": []}));
+            (json!({"amountDb": -12.0, "fadeSeconds": 0.6, "sensitivity": 6.0, "against": "dialogue", "preview": true}), info)
+        }
+        "audio.matchConsistency" => {
+            let info = s.execute("audio.matchConsistency", json!({"dryRun": true})).unwrap_or_else(|_| json!({"clips": []}));
+            (json!({"targetLufs": -14.0, "ceilingDbtp": -1.0, "preview": true}), info)
         }
         "sfx.propose" => {
             // Proposals are computed up front so each gets its own Accept checkbox
@@ -1230,6 +1244,73 @@ fn params_for(cmd: &str, info: &Value, fields: &DialogFields) -> Vec<Param> {
                 .full_width(),
             ]
         }
+        "audio.duckUnderNarration" => {
+            let clips = info["clips"].as_array().cloned().unwrap_or_default();
+            let mut summary = String::new();
+            for c in clips.iter().take(4) {
+                summary.push_str(&format!(
+                    "{}: {} narration region(s), {} volume keyframe(s) at {:+.0} dB\n",
+                    c["name"].as_str().unwrap_or_default(),
+                    c["regions"].as_array().map_or(0, |a| a.len()),
+                    c["keyframes"].as_array().map_or(0, |a| a.len()),
+                    c["amountDb"].as_f64().unwrap_or(0.0)
+                ));
+            }
+            if clips.is_empty() {
+                summary = "Select an SFX or ambience clip that overlaps narration first.".into();
+            }
+            vec![
+                check("preview", tl!("Preview only (don't apply yet)")),
+                Param::number("amountDb", tl!("Duck amount (dB)"), -12.0, 1.0, 0).bounds(Some(-40.0), Some(0.0)),
+                Param::number("fadeSeconds", tl!("Fade (seconds)"), 0.6, 0.1, 1).bounds(Some(0.05), Some(5.0)),
+                Param::number("sensitivity", tl!("Sensitivity"), 6.0, 1.0, 0).bounds(Some(0.0), Some(10.0)),
+                choice(
+                    "against",
+                    tl!("Duck under"),
+                    &[("dialogue", tl!("Dialogue clips")), ("untyped", tl!("Untyped clips")), ("any", tl!("Dialogue or untyped"))],
+                    true,
+                ),
+                Param::custom("duckSummary", "", move |ui, _, _| Text::new(summary.clone()).shade(Shade::Muted).show(ui)).full_width(),
+                Param::custom("duckNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Narration activity is measured and written as editable volume keyframes on the selected SFX/ambience clips, so effects dip under your voice and come back after. No music is added. Uncheck Preview to apply (one undo step)."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ]
+        }
+        "audio.matchConsistency" => {
+            let clips = info["clips"].as_array().cloned().unwrap_or_default();
+            let mut summary = String::new();
+            for c in clips.iter().take(6) {
+                summary.push_str(&format!(
+                    "{}: {:.1} LUFS now, {:+.1} dB offset{}\n",
+                    c["name"].as_str().unwrap_or_default(),
+                    c["effectiveLufs"].as_f64().unwrap_or(f64::NAN),
+                    c["gainOffsetDb"].as_f64().unwrap_or(0.0),
+                    if c["flags"].as_array().is_some_and(|f| !f.is_empty()) { " (flagged)" } else { "" }
+                ));
+            }
+            if clips.is_empty() {
+                summary = "Select narration clips first.".into();
+            }
+            vec![
+                check("preview", tl!("Preview only (don't apply yet)")),
+                Param::number("targetLufs", tl!("Target Loudness (LUFS)"), -14.0, 0.5, 1).bounds(Some(-30.0), Some(-6.0)),
+                Param::number("ceilingDbtp", tl!("True-peak ceiling (dBTP)"), -1.0, 0.5, 1).bounds(Some(-6.0), Some(0.0)),
+                Param::custom("matchSummary", "", move |ui, _, _| Text::new(summary.clone()).shade(Shade::Muted).show(ui)).full_width(),
+                Param::custom("matchNote", "", |ui, _, _| {
+                    Text::new(tl!(
+                        "Per-clip gain offsets bring every selected clip to the target, peak-capped. Tone outliers are flagged, never auto-EQ'd. Uncheck Preview to apply (one undo step)."
+                    ))
+                    .shade(Shade::Muted)
+                    .show(ui)
+                })
+                .full_width(),
+            ]
+        }
         "sfx.propose" => {
             let mut rows = vec![
                 check("preview", tl!("Preview only (don't apply yet)")),
@@ -1530,6 +1611,46 @@ fn run(app: &mut FilmcraftApp, command: &str, mut p: Value) -> Result<Option<Str
             return Ok(Some(format!("Measured: {}. Uncheck Preview and click Apply Voice Chain.", list.join("; "))));
         }
         app.ui.status = format!("Voice chain applied to {} clip(s) (one undo step).", result["applied"].as_u64().unwrap_or(0));
+        return Ok(None);
+    }
+    if command == "audio.duckUnderNarration" || command == "audio.matchConsistency" {
+        // Preview reports the measured plan; unchecking Preview applies it in
+        // one undo step (spec §10/§26), like the voice chain.
+        let preview = p["preview"].as_bool().unwrap_or(false);
+        if let Some(m) = p.as_object_mut() {
+            m.remove("preview");
+            m.insert("dryRun".into(), json!(preview));
+        }
+        let result = app.session.execute(command, p).map_err(|e| e.to_string())?;
+        let clips = result["clips"].as_array().cloned().unwrap_or_default();
+        if preview {
+            if clips.is_empty() {
+                return Ok(Some(tl!("Nothing measured yet — select clips first.").into()));
+            }
+            let list: Vec<String> = clips
+                .iter()
+                .take(6)
+                .map(|c| {
+                    if command == "audio.duckUnderNarration" {
+                        format!(
+                            "{}: {} region(s), {} keyframe(s)",
+                            c["name"].as_str().unwrap_or_default(),
+                            c["regions"].as_array().map_or(0, |a| a.len()),
+                            c["keyframes"].as_array().map_or(0, |a| a.len())
+                        )
+                    } else {
+                        format!(
+                            "{}: {:.1} LUFS, {:+.1} dB",
+                            c["name"].as_str().unwrap_or_default(),
+                            c["effectiveLufs"].as_f64().unwrap_or(f64::NAN),
+                            c["gainOffsetDb"].as_f64().unwrap_or(0.0)
+                        )
+                    }
+                })
+                .collect();
+            return Ok(Some(format!("Measured: {}. Uncheck Preview and apply.", list.join("; "))));
+        }
+        app.ui.status = format!("Applied to {} clip(s) (one undo step).", result["applied"].as_u64().unwrap_or(0));
         return Ok(None);
     }
     if command == "clip.removeSilence" {

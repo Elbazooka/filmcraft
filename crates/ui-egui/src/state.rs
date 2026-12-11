@@ -432,6 +432,9 @@ pub struct UiState {
     /// AI Studio inbox/inspector cache and preference draft (session state).
     #[serde(skip)]
     pub ai_studio: crate::panels::ai_studio::State,
+    /// AI Studio plugin home: favourite tools, recently opened, collapsed packs.
+    #[serde(default)]
+    pub ai_plugins: crate::panels::ai_plugins::Prefs,
     /// The Marker Properties dialog's glue, held while it is open.
     #[serde(skip)]
     pub marker_properties: Option<crate::panels::marker_properties::Held>,
@@ -735,6 +738,7 @@ impl Default for UiState {
             marker_properties: None,
             markers_panel: Default::default(),
             ai_studio: Default::default(),
+            ai_plugins: Default::default(),
             language: "en".to_owned(),
             // Kept for the readers listed at these fields; remove when they migrate
             add_tracks: AddTracksDraft::default(),

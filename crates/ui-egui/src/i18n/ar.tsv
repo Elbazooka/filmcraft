@@ -463,3 +463,117 @@
 	•••••••• (stored)	•••••••• (متخزن)
 	⚠ This provider's free tier may use submitted content to train models. Do not send sensitive or unpublished material unknowingly.	⚠ الطبقة المجانية للمزود ده ممكن تستخدم المحتوى المبعوت في تدريب موديلاتها. متبعتش محتوى حساس أو لسه متنشرش من غير ما تبقى عارف.
 	Add	ضيف
+	Clean up speech	تنضيف الكلام
+	Silence, filler words and repeated takes	سكتات وكلام حشو وإعادات
+	Arabic captions	الكابشن العربي
+	Transcribe, style and review your captions	فرّغ وزيّن وراجع الكابشن بتاعك
+	Shorts & formats	الشورتس والصيغ
+	Shorts, vertical versions and alternative cuts	شورتس ونسخ طولية وقصّات بديلة
+	Face & camera	الوش والكاميرا
+	Face tracking, slow zooms and emphasis punch-ins	تتبع وش وزوم بطيء وقفزات تأكيد
+	Motion & graphics	الموشن والجرافيك
+	Arabic templates, infographics and maps	قوالب عربي وإنفوجرافيك وخرائط
+	Voice & sound effects	الصوت والمؤثرات
+	Voice polish and SFX — never music	تنقية صوت ومؤثرات — من غير موسيقى أبدًا
+	Smart director	المخرج الذكي
+	Proposals, pacing and scene understanding	اقتراحات وإيقاع وفهم للمشاهد
+	Publish & export	النشر والتصدير
+	Thumbnails, pre-export check and render presets	ثمبنيل وفحص قبل التصدير وبريسيتات رندر
+	Project management	إدارة المشروع
+	Inbox, inspector, assets, AI providers, preferences	صندوق اقتراحات ومفتش وأصول ومزودي ذكاء وتفضيلات
+	Remove silence	قص السكتات
+	Cuts the long pauses out of your speech	بيشيل السكتات الطويلة من كلامك
+	Remove filler words	شيل كلام الحشو
+	Finds hesitation words and asks before removing	بيلاقي كلمات التردد وبيسألك قبل ما يشيل
+	Repeated speech	الكلام المكرر
+	Catches repeated takes, verified by audio and text	بيصطاد الإعادات، بتحقق صوت ونص
+	Transcribe & captions	تفريغ وكابشن
+	Writes your speech down and builds Arabic captions	بيكتب كلامك ويعملك كابشن عربي
+	Kinetic captions	كابشن حركي
+	Word-by-word highlighted captions, Arabic-safe	كابشن بيتلوّن كلمة كلمة، والعربي سليم
+	Review uncertain words	راجع الكلمات المشكوك فيها
+	Words the recogniser was unsure about, flagged for you	الكلمات اللي التعرف مش متأكد منها، متعلمة ليك
+	Shorts generator	مولّد الشورتس
+	Pulls self-contained 9:16 Shorts out of a long video	بيطلع شورتس 9:16 قائمة بذاتها من الفيديو الطويل
+	Multi-format versions	نسخ بكل الصيغ
+	9:16, 1:1 and 4:5 versions with face tracking	نسخ 9:16 و1:1 و4:5 بتتبع وش
+	Alternative edits	نسخ بديلة
+	Tight, hook-first and calm cuts of the same video	قصّة مشدودة وهوك أولًا وهادية من نفس الفيديو
+	Face tracking reframe	تتبع الوش وإعادة التأطير
+	Keeps the face framed when you go vertical	بيخلي الوش في الكادر وانت طولي
+	Slow zoom drift	زوم بطيء
+	Gentle zoom and pan so stills feel alive	زوم وحركة هادية تخلي الصور عايشة
+	Punch-in on emphasis	قفزة على التأكيد
+	Quick zoom on the moments that matter	زوم سريع على اللحظات المهمة
+	Parallax layers	طبقات بارالاكس
+	Layers move at different speeds for depth	طبقات بتتحرك بسرعات مختلفة عشان العمق
+	Arabic templates	قوالب عربي
+	Lower thirds, titles and quote cards, right-to-left	عناوين سفلية وعناوين وبطاقات اقتباس يمين لشمال
+	Infographics	إنفوجرافيك
+	Counters, bars, timelines and percentage rings	عدّادات وأعمدة وخطوط زمنية وحلقات نسب
+	Maps	خرائط
+	Offline maps with Arabic labels and pins	خرائط من غير نت بأسماء عربي ودبابيس
+	Tracked callouts	تعليقات متتبعة
+	A label that follows the tracked subject	تعليق بيمشي ورا اللي بتتبعه
+	Voice polish	تنقية الصوت
+	Measured cleanup and YouTube loudness in one click	تنضيف مقاس ومستوى يوتيوب بضغطة واحدة
+	Duck under narration	وطّي تحت الكلام
+	Effects dip automatically under your voice	المؤثرات بتوطى لوحدها تحت صوتك
+	Match clip loudness	وحّد مستوى الكليبات
+	Every clip at the same level, outliers flagged	كل كليب بنفس المستوى، والشاذ متعلم
+	Sound effects	مؤثرات صوتية
+	Scene beds, whoosh, riser and echo — never music	خلفية مشهد وwhoosh وriser وصدى — من غير موسيقى
+	Director proposals	اقتراحات المخرج
+	Graphics, maps and zooms proposed from your words	جرافيك وخرائط وزوم مقترحة من كلامك
+	AI director	مخرج بالذكاء الاصطناعي
+	A language model reads the story and proposes edits	نموذج لغوي بيقرأ القصة ويقترح مونتاج
+	Scene analysis	تحليل المشاهد
+	A measured report for every scene	تقرير مقاس لكل مشهد
+	Pacing & retention	الإيقاع والاحتفاظ
+	Where viewers may leave, with a fix for each spot	المشاهد ممكن يمشي فين، وإصلاح لكل حتة
+	Continuity check	فحص الاستمرارية
+	Level jumps, gaps and mismatches, with evidence	قفزات مستوى وفجوات واختلافات، بالدليل
+	Thumbnail maker	صانع الثمبنيل
+	Best frames scored, Arabic headline, PNG export	أحسن فريمات بتقييم وعنوان عربي وتصدير PNG
+	Music guard, missing media and loudness before export	حارس موسيقى وملفات مفقودة ومستوى صوت قبل التصدير
+	Export presets & queue	بريسيتات التصدير والطابور
+	YouTube, Shorts and Reels presets at −14 LUFS	بريسيتات يوتيوب وشورتس وريلز على −14 LUFS
+	Every engine's proposals in one place, accept or reject	اقتراحات كل المحركات في حتة واحدة، اقبل أو ارفض
+	Clip or sequence state at a glance	حالة الكليب أو السيكونس في نظرة
+	Usage, missing files, duplicates and provenance	استخدام وملفات مفقودة ومكررات ومصدر كل أصل
+	AI providers	مزودي الذكاء الاصطناعي
+	Your free Gemini, Groq, OpenRouter or Ollama key	مفتاحك المجاني Gemini أو Groq أو OpenRouter أو Ollama
+	Mode & preferences	الوضع والتفضيلات
+	Assisted or auto, thresholds and project memory	مساعد ولا تلقائي، وحدود وذاكرة مشروع
+	Every AI tool in one place, pack by pack. Nothing applies without your accept.	كل أدوات الذكاء الاصطناعي في حتة واحدة، باك باك. مفيش حاجة بتتطبق من غير قبولك.
+	Mode: Auto	الوضع: تلقائي
+	Mode: Assisted	الوضع: مساعد
+	Search tools	دوّر على أداة
+	Search tools…	دوّر على أداة…
+	Favourites	المفضلة
+	Recently used	آخر حاجات استخدمتها
+	Expand pack	افتح الباك
+	Collapse pack	اقفل الباك
+	No tool matches that search.	مفيش أداة مطابقة للبحث ده.
+	Back to tools	رجوع للأدوات
+	Open	افتح
+	Add to favourites	ضيف للمفضلة
+	Remove from favourites	شيل من المفضلة
+	pending	مستني
+	configured	متظبط
+	no key yet	لسه مفيش مفتاح
+	missing	مفقود
+	Duck Under Narration	وطّي تحت الكلام
+	Apply Ducking	طبّق التوطية
+	Match Loudness Consistency	وحّد مستوى الصوت
+	Apply Matching	طبّق التوحيد
+	Duck amount (dB)	مقدار التوطية (dB)
+	Fade (seconds)	التلاشي (ثواني)
+	Duck under	وطّي تحت
+	Dialogue clips	كليبات الحوار
+	Untyped clips	كليبات من غير نوع
+	Dialogue or untyped	حوار أو من غير نوع
+	Narration activity is measured and written as editable volume keyframes on the selected SFX/ambience clips, so effects dip under your voice and come back after. No music is added. Uncheck Preview to apply (one undo step).	نشاط الكلام بيتقاس ويتكتب كي فريمز حجم قابلة للتعديل على كليبات المؤثرات المختارة، فالمؤثرات بتوطى تحت صوتك وترجع بعدها. مفيش موسيقى بتتضاف. شيل علامة المعاينة عشان تطبق (تراجع واحد).
+	Per-clip gain offsets bring every selected clip to the target, peak-capped. Tone outliers are flagged, never auto-EQ'd. Uncheck Preview to apply (one undo step).	إزاحات مستوى لكل كليب بتوصّل كل كليب مختار للهدف، بسقف للقمم. الشواذ في النغمة بتتعلم ومبتتعدلش لوحدها. شيل علامة المعاينة عشان تطبق (تراجع واحد).
+	True-peak ceiling (dBTP)	سقف القمة الحقيقية (dBTP)
+	Nothing measured yet — select clips first.	لسه مفيش قياس — اختار كليبات الأول.
